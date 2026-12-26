@@ -1,0 +1,6 @@
+{
+  "name": "Reactive Training Club",
+  "description": "Portal de clientes del gimnasio para consultar pagos, vencimientos mensuales, rutinas de entrenamiento estilo ficha PDF con registro de pesos, guías visuales de técnica e historial de progreso.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

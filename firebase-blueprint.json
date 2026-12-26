@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "Client": {
+      "title": "Client",
+      "description": "Publicly addressable training profile keyed by DNI (non-PII).",
+      "type": "object",
+      "properties": {
+        "dni": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^[0-9]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "planName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "planNumber": { "type": "number" },
+        "cycleLabel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "objective": { "type": "string", "maxLength": 200 },
+        "coachName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "monthlyFee": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ARS", "USD"] },
+        "dueDay": { "type": "number" },
+        "nextDueDate": { "type": "string", "maxLength": 20 },
+        "paymentStatus": { "type": "string", "enum": ["al_dia", "por_vencer", "vencido"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dni", "fullName", "planName", "active", "monthlyFee", "currency", "nextDueDate", "paymentStatus"]
+    },
+    "ClientContact": {
+      "title": "ClientContact",
+      "description": "Isolated PII contact details readable only by coach/admin.",
+      "type": "object",
+      "properties": {
+        "dni": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^[0-9]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["dni"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Monthly fee record and due date for a client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dni": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^[0-9]+$" },
+        "period": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ARS", "USD"] },
+        "dueDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pagado", "pendiente", "vencido"] },
+        "method": { "type": "string", "maxLength": 40 },
+        "receiptNote": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dni", "period", "amount", "currency", "dueDate", "status"]
+    },
+    "RoutineDay": {
+      "title": "RoutineDay",
+      "description": "Structured training day matching the PDF block layout (B1, B2, B3).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dni": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^[0-9]+$" },
+        "dayCode": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "focus": { "type": "string", "maxLength": 120 },
+        "order": { "type": "number" },
+        "planLabel": { "type": "string", "maxLength": 80 },
+        "blocks": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dni", "dayCode", "title", "order", "blocks"]
+    },
+    "WeightLog": {
+      "title": "WeightLog",
+      "description": "Editable weekly weight cells (Kg 1..4) entered by the client or coach.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dni": { "type": "string", "minLength": 6, "maxLength": 15, "pattern": "^[0-9]+$" },
+        "exerciseKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "exerciseName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "dayCode": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "weekLabel": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "kg1": { "type": "string", "maxLength": 12 },
+        "kg2": { "type": "string", "maxLength": 12 },
+        "kg3": { "type": "string", "maxLength": 12 },
+        "kg4": { "type": "string", "maxLength": 12 },
+        "completed": { "type": "boolean" },
+        "rpe": { "type": "string", "maxLength": 8 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "recordedAt": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dni", "exerciseKey", "exerciseName", "dayCode", "weekLabel"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": "object",
+      "description": "Trusted admin/coach allowlist documents."
+    },
+    "/clients/{dni}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Client training profiles indexed by DNI for exact lookup."
+    },
+    "/clients/{dni}/private/{docId}": {
+      "schema": { "$ref": "#/entities/ClientContact" },
+      "description": "Isolated PII contact information readable only by coach/admin."
+    },
+    "/clients/{dni}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Monthly payment history and upcoming due dates per client."
+    },
+    "/clients/{dni}/routines/{routineId}": {
+      "schema": { "$ref": "#/entities/RoutineDay" },
+      "description": "Training days and exercise blocks matching the gym PDF sheet."
+    },
+    "/clients/{dni}/weightLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WeightLog" },
+      "description": "Weekly logged weights and completion status per exercise."
+    }
+  }
+}

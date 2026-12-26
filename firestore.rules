@@ -1,0 +1,203 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDni(dni) {
+      return dni is string && dni.size() >= 6 && dni.size() <= 15 && dni.matches('^[0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'gonzabonnano@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail()
+        || (isSignedIn() && request.auth.token.email_verified == true && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidClient(data, dni) {
+      return data.keys().hasAll(['dni', 'fullName', 'planName', 'active', 'monthlyFee', 'currency', 'nextDueDate', 'paymentStatus'])
+        && data.keys().hasOnly([
+          'dni', 'fullName', 'planName', 'planNumber', 'cycleLabel', 'objective',
+          'coachName', 'active', 'monthlyFee', 'currency', 'dueDay', 'nextDueDate',
+          'paymentStatus', 'updatedAt'
+        ])
+        && data.dni is string && data.dni == dni && isValidDni(data.dni)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 80
+        && (!('planNumber' in data) || (data.planNumber is number && data.planNumber >= 0 && data.planNumber <= 999))
+        && isOptionalString(data, 'cycleLabel', 60)
+        && isOptionalString(data, 'objective', 200)
+        && isOptionalString(data, 'coachName', 80)
+        && data.active is bool
+        && data.monthlyFee is number && data.monthlyFee >= 0 && data.monthlyFee <= 100000000
+        && data.currency in ['ARS', 'USD']
+        && (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 1 && data.dueDay <= 31))
+        && data.nextDueDate is string && data.nextDueDate.size() >= 8 && data.nextDueDate.size() <= 20
+        && data.paymentStatus in ['al_dia', 'por_vencer', 'vencido']
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidClientContact(data, dni) {
+      return data.keys().hasAll(['dni'])
+        && data.keys().hasOnly(['dni', 'email', 'phone', 'emergencyContact', 'notes'])
+        && data.dni is string && data.dni == dni && isValidDni(data.dni)
+        && isOptionalString(data, 'email', 160)
+        && isOptionalString(data, 'phone', 40)
+        && isOptionalString(data, 'emergencyContact', 120)
+        && isOptionalString(data, 'notes', 500);
+    }
+
+    function isValidPayment(data, dni, paymentId) {
+      return data.keys().hasAll(['id', 'dni', 'period', 'amount', 'currency', 'dueDate', 'status'])
+        && data.keys().hasOnly([
+          'id', 'dni', 'period', 'amount', 'currency', 'dueDate', 'paidDate',
+          'status', 'method', 'receiptNote', 'updatedAt'
+        ])
+        && data.id is string && data.id == paymentId && isValidId(data.id)
+        && data.dni is string && data.dni == dni && isValidDni(data.dni)
+        && data.period is string && data.period.size() >= 3 && data.period.size() <= 40
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && data.currency in ['ARS', 'USD']
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 20
+        && isOptionalString(data, 'paidDate', 20)
+        && data.status in ['pagado', 'pendiente', 'vencido']
+        && isOptionalString(data, 'method', 40)
+        && isOptionalString(data, 'receiptNote', 200)
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidRoutineDay(data, dni, routineId) {
+      return data.keys().hasAll(['id', 'dni', 'dayCode', 'title', 'order', 'blocks'])
+        && data.keys().hasOnly([
+          'id', 'dni', 'dayCode', 'title', 'focus', 'order', 'planLabel', 'blocks', 'updatedAt'
+        ])
+        && data.id is string && data.id == routineId && isValidId(data.id)
+        && data.dni is string && data.dni == dni && isValidDni(data.dni)
+        && data.dayCode is string && data.dayCode.size() >= 1 && data.dayCode.size() <= 10
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && isOptionalString(data, 'focus', 120)
+        && data.order is number && data.order >= 0 && data.order <= 30
+        && isOptionalString(data, 'planLabel', 80)
+        && data.blocks is list && data.blocks.size() <= 10
+        && (data.blocks.size() == 0 || data.blocks[0] is map)
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidWeightLog(data, dni, logId) {
+      return data.keys().hasAll(['id', 'dni', 'exerciseKey', 'exerciseName', 'dayCode', 'weekLabel'])
+        && data.keys().hasOnly([
+          'id', 'dni', 'exerciseKey', 'exerciseName', 'dayCode', 'weekLabel',
+          'kg1', 'kg2', 'kg3', 'kg4', 'completed', 'rpe', 'notes', 'recordedAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.dni is string && data.dni == dni && isValidDni(data.dni)
+        && data.exerciseKey is string && data.exerciseKey.size() >= 1 && data.exerciseKey.size() <= 80
+        && data.exerciseName is string && data.exerciseName.size() >= 1 && data.exerciseName.size() <= 160
+        && data.dayCode is string && data.dayCode.size() >= 1 && data.dayCode.size() <= 10
+        && data.weekLabel is string && data.weekLabel.size() >= 1 && data.weekLabel.size() <= 30
+        && isOptionalString(data, 'kg1', 12)
+        && isOptionalString(data, 'kg2', 12)
+        && isOptionalString(data, 'kg3', 12)
+        && isOptionalString(data, 'kg4', 12)
+        && (!('completed' in data) || data.completed is bool)
+        && isOptionalString(data, 'rpe', 8)
+        && isOptionalString(data, 'notes', 240)
+        && isOptionalString(data, 'recordedAt', 30)
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    match /clients/{dni} {
+      // Exact lookup by DNI only; listing all clients is strictly restricted to coach/admin.
+      allow get: if isValidDni(dni) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidDni(dni) && isValidClient(incoming(), dni);
+      allow update: if isAdmin()
+        && isValidDni(dni)
+        && isValidClient(incoming(), dni)
+        && incoming().dni == existing().dni;
+      allow delete: if isAdmin() && isValidDni(dni);
+
+      // Strictly isolated PII subcollection (email, phone, emergency contact, notes)
+      match /private/{docId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin() && isValidDni(dni) && isValidId(docId) && isValidClientContact(incoming(), dni);
+        allow delete: if isAdmin();
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isAdmin() || (isValidDni(dni) && isValidId(paymentId));
+        allow list: if isAdmin() || (isValidDni(dni) && resource.data.dni == dni);
+        allow create: if isAdmin() && isValidDni(dni) && isValidId(paymentId) && isValidPayment(incoming(), dni, paymentId);
+        allow update: if isAdmin()
+          && isValidDni(dni)
+          && isValidId(paymentId)
+          && isValidPayment(incoming(), dni, paymentId)
+          && incoming().dni == existing().dni;
+        allow delete: if isAdmin() && isValidDni(dni) && isValidId(paymentId);
+      }
+
+      match /routines/{routineId} {
+        allow get: if isAdmin() || (isValidDni(dni) && isValidId(routineId));
+        allow list: if isAdmin() || (isValidDni(dni) && resource.data.dni == dni);
+        allow create: if isAdmin() && isValidDni(dni) && isValidId(routineId) && isValidRoutineDay(incoming(), dni, routineId);
+        allow update: if isAdmin()
+          && isValidDni(dni)
+          && isValidId(routineId)
+          && isValidRoutineDay(incoming(), dni, routineId)
+          && incoming().dni == existing().dni;
+        allow delete: if isAdmin() && isValidDni(dni) && isValidId(routineId);
+      }
+
+      match /weightLogs/{logId} {
+        allow get: if isAdmin() || (isValidDni(dni) && isValidId(logId));
+        allow list: if isAdmin() || (isValidDni(dni) && resource.data.dni == dni);
+        allow create: if isValidDni(dni)
+          && isValidId(logId)
+          && isValidWeightLog(incoming(), dni, logId)
+          && (isAdmin() || exists(/databases/$(database)/documents/clients/$(dni)));
+        allow update: if isValidDni(dni)
+          && isValidId(logId)
+          && isValidWeightLog(incoming(), dni, logId)
+          && incoming().dni == existing().dni
+          && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['kg1', 'kg2', 'kg3', 'kg4', 'completed', 'rpe', 'notes', 'recordedAt', 'updatedAt'])
+          );
+        allow delete: if isAdmin() && isValidDni(dni) && isValidId(logId);
+      }
+    }
+  }
+}

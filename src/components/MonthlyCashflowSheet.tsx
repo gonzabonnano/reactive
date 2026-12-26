@@ -1,0 +1,798 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Search,
+  Square,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import {
+  loadMonthlyLedger,
+  mapCashflowStatusToPaymentStatus,
+  saveClientPhone,
+  saveMonthlyLedger,
+} from '../lib/adminStore';
+import { formatCurrency } from '../lib/utils';
+import {
+  CashflowStatus,
+  ClientProfile,
+  MonthlyLedger,
+  MonthlyLedgerEntry,
+  PaymentStatus,
+} from '../types';
+
+interface MonthlyCashflowSheetProps {
+  clients: ClientProfile[];
+  onSyncClientStatus: (dni: string, status: PaymentStatus) => Promise<void>;
+  onUpdateClientBasics: (
+    dni: string,
+    patch: {
+      fullName: string;
+      phone: string;
+      monthlyFee: number;
+      planName: string;
+      dueDay: number;
+    },
+  ) => Promise<void>;
+  onOpenClientByDni: (dni: string) => void;
+  onToggleNewClient: () => void;
+}
+
+const MONTH_OPTIONS = [
+  { key: '2026-12', label: 'DICIEMBRE', num: '12' },
+  { key: '2027-01', label: 'ENERO', num: '01' },
+  { key: '2027-02', label: 'FEBRERO', num: '02' },
+  { key: '2027-03', label: 'MARZO', num: '03' },
+  { key: '2027-04', label: 'ABRIL', num: '04' },
+  { key: '2027-05', label: 'MAYO', num: '05' },
+];
+
+function cleanWhatsAppPhone(raw: string): string {
+  return raw.replace(/[^\d]/g, '');
+}
+
+export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
+  clients,
+  onSyncClientStatus,
+  onUpdateClientBasics,
+  onOpenClientByDni,
+  onToggleNewClient,
+}) => {
+  const [monthIdx, setMonthIdx] = useState(0);
+  const activeMonth = MONTH_OPTIONS[monthIdx];
+
+  const [ledger, setLedger] = useState<MonthlyLedger>(() =>
+    loadMonthlyLedger(activeMonth.key, activeMonth.label, clients),
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showExpenses, setShowExpenses] = useState(false);
+  const [newExpConcept, setNewExpConcept] = useState('');
+  const [newExpAmount, setNewExpAmount] = useState('');
+
+  // Quick-Edit Student Modal
+  const [editingEntry, setEditingEntry] = useState<MonthlyLedgerEntry | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editFee, setEditFee] = useState('');
+  const [editPlan, setEditPlan] = useState('');
+  const [editDueDay, setEditDueDay] = useState('10');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  useEffect(() => {
+    setLedger(loadMonthlyLedger(activeMonth.key, activeMonth.label, clients));
+  }, [activeMonth.key, activeMonth.label, clients]);
+
+  const persist = (next: MonthlyLedger) => {
+    setLedger(next);
+    saveMonthlyLedger(next);
+  };
+
+  const updateEntry = (
+    dni: string,
+    patch: Partial<MonthlyLedgerEntry>,
+    syncStatus = false,
+  ) => {
+    const current = ledger.entries[dni];
+    if (!current) return;
+
+    const nextCash =
+      patch.cashAmount !== undefined ? patch.cashAmount : current.cashAmount || 0;
+    const nextTransfer =
+      patch.transferAmount !== undefined ? patch.transferAmount : current.transferAmount || 0;
+
+    // Auto-switch to PAGO when entering any cash or transfer amount
+    const paymentEntered =
+      (patch.cashAmount !== undefined || patch.transferAmount !== undefined) &&
+      nextCash + nextTransfer > 0;
+
+    const nextStatus: CashflowStatus = paymentEntered
+      ? 'PAGO'
+      : patch.status ?? current.status;
+
+    const statusChanged = nextStatus !== current.status;
+
+    const updatedEntry: MonthlyLedgerEntry = {
+      ...current,
+      ...patch,
+      status: nextStatus,
+      manuallySet:
+        syncStatus || paymentEntered
+          ? true
+          : patch.manuallySet ?? current.manuallySet,
+    };
+    const next: MonthlyLedger = {
+      ...ledger,
+      entries: {
+        ...ledger.entries,
+        [dni]: updatedEntry,
+      },
+    };
+    persist(next);
+
+    if (patch.phone !== undefined) {
+      saveClientPhone(dni, patch.phone);
+    }
+
+    if ((syncStatus && patch.status) || (paymentEntered && statusChanged)) {
+      onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus));
+    }
+  };
+
+  const openQuickEdit = (entry: MonthlyLedgerEntry) => {
+    const client = clients.find((c) => c.dni === entry.dni);
+    setEditingEntry(entry);
+    setEditName(client?.fullName || entry.clientName);
+    setEditPhone(entry.phone || '');
+    setEditFee(String(client?.monthlyFee ?? 60000));
+    setEditPlan(client?.planName || '');
+    setEditDueDay(String(client?.dueDay || entry.dueDay || 10));
+  };
+
+  const handleSaveQuickEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntry || !editName.trim()) return;
+    const dueDayNum = Math.min(31, Math.max(1, parseInt(editDueDay, 10) || 10));
+    setSavingEdit(true);
+    try {
+      await onUpdateClientBasics(editingEntry.dni, {
+        fullName: editName.trim(),
+        phone: editPhone.trim(),
+        monthlyFee: Math.max(0, Number(editFee) || 0),
+        planName: editPlan.trim() || 'Entrenamiento semipersonalizado',
+        dueDay: dueDayNum,
+      });
+      updateEntry(editingEntry.dni, {
+        clientName: editName.trim(),
+        phone: editPhone.trim(),
+        dueDay: dueDayNum,
+      });
+      setEditingEntry(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleAddExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Math.max(0, Number(newExpAmount) || 0);
+    if (!newExpConcept.trim() || amount <= 0) return;
+    const next: MonthlyLedger = {
+      ...ledger,
+      expenses: [
+        ...ledger.expenses,
+        {
+          id: `exp_${Date.now().toString(36)}`,
+          concept: newExpConcept.trim(),
+          amount,
+        },
+      ],
+    };
+    persist(next);
+    setNewExpConcept('');
+    setNewExpAmount('');
+  };
+
+  const handleRemoveExpense = (id: string) => {
+    persist({
+      ...ledger,
+      expenses: ledger.expenses.filter((e) => e.id !== id),
+    });
+  };
+
+  const handleSendWhatsApp = (entry: MonthlyLedgerEntry) => {
+    const digits = cleanWhatsAppPhone(entry.phone || '');
+    const client = clients.find((c) => c.dni === entry.dni);
+    const fee = client ? formatCurrency(client.monthlyFee, client.currency) : '';
+    const text = `Hola ${entry.clientName.split(' ')[0]}! Te escribimos de REACTIVE Club de Entrenamiento para recordarte la cuota de ${activeMonth.label.toLowerCase()}${fee ? ` (${fee})` : ''}. ¡Cualquier duda avisanos!`;
+    const url = digits
+      ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+
+    updateEntry(entry.dni, { reminderSent: true });
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.click();
+  };
+
+  const allEntries = useMemo(
+    () =>
+      Object.values(ledger.entries).sort((a, b) =>
+        a.dueDay === b.dueDay
+          ? a.clientName.localeCompare(b.clientName)
+          : a.dueDay - b.dueDay,
+      ),
+    [ledger.entries],
+  );
+
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return allEntries;
+    return allEntries.filter(
+      (e) =>
+        e.clientName.toLowerCase().includes(q) ||
+        e.dni.includes(q) ||
+        (e.phone || '').includes(q),
+    );
+  }, [allEntries, searchQuery]);
+
+  const groupedByDueDay = useMemo(() => {
+    const map = new Map<string, MonthlyLedgerEntry[]>();
+    for (const entry of filteredEntries) {
+      const dd = String(entry.dueDay || 10).padStart(2, '0');
+      const label = `${dd}/${activeMonth.num}`;
+      if (!map.has(label)) map.set(label, []);
+      map.get(label)!.push(entry);
+    }
+    return Array.from(map.entries());
+  }, [filteredEntries, activeMonth.num]);
+
+  const paidCount = allEntries.filter((e) => e.status === 'PAGO').length;
+  const oweCount = allEntries.filter((e) => e.status === 'DEBE').length;
+  const totalCash = allEntries.reduce((s, e) => s + (Number(e.cashAmount) || 0), 0);
+  const totalTransfer = allEntries.reduce((s, e) => s + (Number(e.transferAmount) || 0), 0);
+  const totalExpenses = ledger.expenses.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const totalGross = totalCash + totalTransfer;
+  const netCaja = totalGross - totalExpenses;
+
+  const statusClasses = (st: CashflowStatus) => {
+    if (st === 'PAGO') return 'bg-[#15803D] text-white border-[#15803D]';
+    if (st === 'DEBE') return 'bg-[#B91C1C] text-white border-[#B91C1C]';
+    if (st === 'SUSPENDE') return 'bg-[#6D28D9] text-white border-[#6D28D9]';
+    return 'bg-[#52525B] text-white border-[#52525B]';
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Excel-inspired Black Summary Header (CAJA / GASTOS / EFECTIVO / TRANSFERENCIA) */}
+      <section className="bg-[#0A0A0C] text-white border border-neutral-800 overflow-hidden shadow-sm">
+        <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          {/* Month badge + selector */}
+          <div className="lg:col-span-3 flex items-center gap-3">
+            <img
+              src="/assets/brand/reactive_isotipo_white.png"
+              alt=""
+              className="h-7 w-auto object-contain shrink-0"
+            />
+            <select
+              value={monthIdx}
+              onChange={(e) => setMonthIdx(Number(e.target.value))}
+              aria-label="Seleccionar mes"
+              className="bg-[#005cf8] text-white font-sheet italic text-xl font-extrabold uppercase tracking-wider px-3 py-1 border border-white/20 focus:outline-none cursor-pointer"
+            >
+              {MONTH_OPTIONS.map((m, idx) => (
+                <option key={m.key} value={idx} className="bg-[#0A0A0C] text-white">
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* CAJA & GASTOS KPIs */}
+          <div className="lg:col-span-5 grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                Caja Neta
+              </p>
+              <p className="font-mono tabular-nums text-2xl font-extrabold text-white">
+                {formatCurrency(netCaja, 'ARS')}
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowExpenses((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-red-400 hover:text-red-300"
+              >
+                Gastos del mes
+                {showExpenses ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <p className="font-mono tabular-nums text-2xl font-extrabold text-red-400">
+                {formatCurrency(totalExpenses, 'ARS')}
+              </p>
+            </div>
+          </div>
+
+          {/* Paid / Owe + EFECTIVO (green) + TRANSFERENCIA (blue) */}
+          <div className="lg:col-span-4 grid grid-cols-3 gap-2 text-center">
+            <div className="bg-white/10 px-2 py-2 flex flex-col justify-center">
+              <span className="text-[10px] text-neutral-300 uppercase">Estado</span>
+              <span className="font-mono tabular-nums text-xs font-bold mt-0.5">
+                <span className="text-emerald-400">{paidCount} ✓</span>
+                <span className="text-neutral-400 mx-1">|</span>
+                <span className="text-red-400">{oweCount} ✕</span>
+              </span>
+            </div>
+            <div className="bg-[#65A30D] px-2 py-2">
+              <span className="block text-[10px] font-bold uppercase text-white/90">
+                Efectivo
+              </span>
+              <span className="font-mono tabular-nums text-xs sm:text-sm font-extrabold text-white">
+                {formatCurrency(totalCash, 'ARS')}
+              </span>
+            </div>
+            <div className="bg-[#005cf8] px-2 py-2">
+              <span className="block text-[10px] font-bold uppercase text-white/90">
+                Transfer.
+              </span>
+              <span className="font-mono tabular-nums text-xs sm:text-sm font-extrabold text-white">
+                {formatCurrency(totalTransfer, 'ARS')}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Monthly Expenses Drawer */}
+        {showExpenses && (
+          <div className="bg-[#14161A] border-t border-white/10 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                Detalle de gastos de {activeMonth.label}
+              </h4>
+              <span className="text-[11px] text-neutral-400">
+                Bruto cobrado: {formatCurrency(totalGross, 'ARS')} · Neto en caja:{' '}
+                <strong className="text-white">{formatCurrency(netCaja, 'ARS')}</strong>
+              </span>
+            </div>
+
+            <form onSubmit={handleAddExpense} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={newExpConcept}
+                onChange={(e) => setNewExpConcept(e.target.value)}
+                placeholder="Concepto (ej: Alquiler, Luz, Sueldo, Mancuernas...)"
+                className="flex-1 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
+              />
+              <input
+                type="number"
+                value={newExpAmount}
+                onChange={(e) => setNewExpAmount(e.target.value)}
+                placeholder="Monto ARS"
+                className="w-full sm:w-36 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs font-mono text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1 h-9 px-4 bg-red-600 text-white text-xs font-semibold hover:bg-red-700 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Agregar gasto
+              </button>
+            </form>
+
+            {ledger.expenses.length > 0 && (
+              <div className="divide-y divide-white/10 border border-white/10">
+                {ledger.expenses.map((exp) => (
+                  <div
+                    key={exp.id}
+                    className="px-3 py-2 flex items-center justify-between text-xs"
+                  >
+                    <span className="text-neutral-200">{exp.concept}</span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono tabular-nums font-bold text-red-400">
+                        -{formatCurrency(exp.amount, 'ARS')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExpense(exp.id)}
+                        className="text-neutral-500 hover:text-red-400"
+                        aria-label="Eliminar gasto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Search & Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar cliente por nombre, DNI o teléfono..."
+            className="w-full h-10 pl-9 pr-9 border border-neutral-300 bg-white text-sm focus:outline-none focus:border-[#005cf8]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Limpiar búsqueda"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-[#111315]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowExpenses((v) => !v)}
+            className="px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-neutral-700 hover:border-[#111315]"
+          >
+            {showExpenses ? 'Ocultar gastos' : 'Gastos del mes'}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleNewClient}
+            className="inline-flex items-center gap-1 px-3 py-2 bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-neutral-800"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Nuevo alumno
+          </button>
+        </div>
+      </div>
+
+      {/* Live filter hint */}
+      <p className="text-[11px] text-neutral-500">
+        {searchQuery
+          ? `Mostrando ${filteredEntries.length} de ${allEntries.length} clientes.`
+          : 'Cada mes nuevo copia automáticamente la lista en 0 y pasa a DEBE al llegar el día de vencimiento (si no lo editás manualmente).'}
+      </p>
+
+      {/* Excel-Style Spreadsheet Table */}
+      <section className="bg-white border border-neutral-900 overflow-hidden shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[820px] text-xs">
+            <thead>
+              <tr className="bg-[#0A0A0C] text-white font-bold uppercase tracking-wider text-[11px]">
+                <th className="py-2.5 px-2 text-center w-12" title="Editar datos del alumno">
+                  <span className="sr-only">Editar</span>
+                </th>
+                <th className="py-2.5 px-3 min-w-[190px]">Cliente</th>
+                <th className="py-2.5 px-2 w-32 text-center">Estado</th>
+                <th className="py-2.5 px-2 w-28 text-right bg-[#4D7C0F]/90">Efectivo</th>
+                <th className="py-2.5 px-2 w-32 text-right bg-[#005cf8]">Transferencia</th>
+                <th className="py-2.5 px-3 min-w-[180px]">Observaciones</th>
+                <th className="py-2.5 px-2 w-56 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groupedByDueDay.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-neutral-500">
+                    No hay clientes que coincidan con &ldquo;{searchQuery}&rdquo;.
+                  </td>
+                </tr>
+              ) : (
+                groupedByDueDay.map(([dateLabel, rows]) => (
+                  <React.Fragment key={dateLabel}>
+                    {/* Signature Blue Date Separator Row */}
+                    <tr className="bg-[#005cf8] text-white">
+                      <td
+                        colSpan={7}
+                        className="py-1 px-3 font-mono font-bold text-xs tracking-wider"
+                      >
+                        Vence {dateLabel}
+                      </td>
+                    </tr>
+
+                    {rows.map((entry) => {
+                      const obsAlert = /falta|debe|atras/i.test(entry.observations || '');
+                      return (
+                        <tr
+                          key={entry.dni}
+                          className="border-b border-neutral-300 hover:bg-neutral-50"
+                        >
+                          {/* Quick Edit Pencil Button */}
+                          <td className="py-1.5 px-2 text-center bg-[#0A0A0C]">
+                            <button
+                              type="button"
+                              onClick={() => openQuickEdit(entry)}
+                              title={`Editar datos básicos de ${entry.clientName}`}
+                              aria-label={`Editar datos de ${entry.clientName}`}
+                              className="inline-flex items-center justify-center w-7 h-7 text-neutral-300 hover:text-white hover:bg-[#005cf8] transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+
+                          {/* Client Name */}
+                          <td className="py-1.5 px-3 bg-[#121417] text-white font-medium">
+                            <div className="truncate">{entry.clientName}</div>
+                            <div className="text-[10px] font-mono text-neutral-400">
+                              DNI {entry.dni}
+                              {entry.phone ? ` · ${entry.phone}` : ''}
+                            </div>
+                          </td>
+
+                          {/* Status Colored Dropdown */}
+                          <td className="py-1.5 px-2 bg-[#121417]">
+                            <select
+                              value={entry.status}
+                              onChange={(e) =>
+                                updateEntry(
+                                  entry.dni,
+                                  { status: e.target.value as CashflowStatus },
+                                  true,
+                                )
+                              }
+                              className={`w-full h-7 px-1.5 text-[11px] font-bold uppercase tracking-wide border rounded-none cursor-pointer focus:outline-none ${statusClasses(entry.status)}`}
+                            >
+                              <option value="PAGO" className="bg-white text-[#15803D]">
+                                PAGO
+                              </option>
+                              <option value="DEBE" className="bg-white text-[#B91C1C]">
+                                DEBE
+                              </option>
+                              <option value="SUSPENDE" className="bg-white text-[#6D28D9]">
+                                SUSPENDE
+                              </option>
+                              <option value="PENDIENTE" className="bg-white text-[#52525B]">
+                                PENDIENTE
+                              </option>
+                            </select>
+                          </td>
+
+                          {/* Cash (light green tint) */}
+                          <td className="p-0 bg-[#ECFCCB] border-l border-neutral-300">
+                            <input
+                              type="number"
+                              value={entry.cashAmount || ''}
+                              onChange={(e) =>
+                                updateEntry(entry.dni, {
+                                  cashAmount: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="—"
+                              className="w-full h-11 px-2 text-right font-mono tabular-nums font-semibold text-[#111315] bg-transparent focus:outline-none focus:bg-[#D9F99D]"
+                            />
+                          </td>
+
+                          {/* Transfer (light blue tint) */}
+                          <td className="p-0 bg-[#DBEAFE] border-l border-neutral-300">
+                            <input
+                              type="number"
+                              value={entry.transferAmount || ''}
+                              onChange={(e) =>
+                                updateEntry(entry.dni, {
+                                  transferAmount: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              placeholder="—"
+                              className="w-full h-11 px-2 text-right font-mono tabular-nums font-semibold text-[#111315] bg-transparent focus:outline-none focus:bg-[#BFDBFE]"
+                            />
+                          </td>
+
+                          {/* Observations (red alert highlight) */}
+                          <td
+                            className={`p-0 border-l border-neutral-300 ${
+                              obsAlert ? 'bg-[#EF4444]' : 'bg-[#F3F4F6]'
+                            }`}
+                          >
+                            <input
+                              type="text"
+                              value={entry.observations}
+                              onChange={(e) =>
+                                updateEntry(entry.dni, { observations: e.target.value })
+                              }
+                              placeholder="Observaciones..."
+                              className={`w-full h-11 px-2.5 text-xs bg-transparent focus:outline-none ${
+                                obsAlert
+                                  ? 'text-white font-bold placeholder:text-white/70'
+                                  : 'text-[#111315] placeholder:text-neutral-400'
+                              }`}
+                            />
+                          </td>
+
+                          {/* Actions: Enviar recordatorio + WA Tilde + Ver ficha */}
+                          <td className="py-1.5 px-2.5 bg-white border-l border-neutral-300 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSendWhatsApp(entry)}
+                                title="Enviar recordatorio por WhatsApp"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#15803D] text-white text-[11px] font-semibold hover:bg-[#166534] transition-colors"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                Enviar recordatorio
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateEntry(entry.dni, { reminderSent: !entry.reminderSent })
+                                }
+                                title={
+                                  entry.reminderSent
+                                    ? 'Recordatorio enviado'
+                                    : 'Marcar recordatorio como enviado'
+                                }
+                                aria-label={`Recordatorio enviado para ${entry.clientName}`}
+                                className={`inline-flex items-center justify-center transition-colors ${
+                                  entry.reminderSent
+                                    ? 'text-[#15803D]'
+                                    : 'text-neutral-300 hover:text-neutral-600'
+                                }`}
+                              >
+                                {entry.reminderSent ? (
+                                  <CheckSquare className="w-4 h-4" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => onOpenClientByDni(entry.dni)}
+                                title="Ver ficha del alumno"
+                                className="inline-flex items-center justify-center p-1.5 bg-[#0A0A0C] text-white hover:bg-neutral-800"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </React.Fragment>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Quick Edit Basic Student Data Floating Modal */}
+      {editingEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Editar datos de ${editingEntry.clientName}`}
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditingEntry(null)}
+        >
+          <form
+            onSubmit={handleSaveQuickEdit}
+            className="w-full max-w-md bg-white border border-neutral-300 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0A0A0C] text-white px-5 py-3.5 flex items-center justify-between">
+              <div>
+                <h4 className="font-sheet italic text-lg font-extrabold uppercase tracking-wide">
+                  Edición rápida
+                </h4>
+                <p className="text-[11px] font-mono text-neutral-400">
+                  DNI {editingEntry.dni}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEntry(null)}
+                aria-label="Cerrar ventana"
+                className="text-neutral-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Nombre completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full h-10 px-3 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Vence el día (de cada mes)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    required
+                    value={editDueDay}
+                    onChange={(e) => setEditDueDay(e.target.value)}
+                    className="w-full h-10 px-3 border border-neutral-300 text-sm font-mono font-bold focus:outline-none focus:border-[#005cf8]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                    Cuota mensual (ARS)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editFee}
+                    onChange={(e) => setEditFee(e.target.value)}
+                    className="w-full h-10 px-3 border border-neutral-300 text-sm font-mono focus:outline-none focus:border-[#005cf8]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Teléfono WhatsApp
+                </label>
+                <input
+                  type="text"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="Ej: 5491155667788"
+                  className="w-full h-10 px-3 border border-neutral-300 text-sm font-mono focus:outline-none focus:border-[#005cf8]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Plan asignado
+                </label>
+                <input
+                  type="text"
+                  value={editPlan}
+                  onChange={(e) => setEditPlan(e.target.value)}
+                  className="w-full h-10 px-3 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-neutral-600 hover:text-[#111315]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-4 py-2 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1]"
+                >
+                  {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

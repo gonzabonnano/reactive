@@ -1,0 +1,1135 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Eye, Flame, Play, Printer, TrendingUp, X } from 'lucide-react';
+import { makeWeightLogId } from '../data/seedData';
+import {
+  loadPlanCover,
+  loadSessionChecks,
+  saveSessionChecks,
+} from '../lib/adminStore';
+import { ClientProfile, ExerciseItem, PlanCoverSheet as PlanCoverData, RoutineDay, WeightLog } from '../types';
+import { formatDateEs, parseNumericWeight } from '../lib/utils';
+import { PlanCoverSheet } from './PlanCoverSheet';
+
+interface RoutineSheetProps {
+  client: ClientProfile;
+  routines: RoutineDay[];
+  activeDayCode: string;
+  onSelectDay: (dayCode: string) => void;
+  weightLogs: WeightLog[];
+  onSaveWeightRow: (log: WeightLog) => Promise<void>;
+  onOpenExercise: (exercise: ExerciseItem, dayCode: string, accentHex: string) => void;
+  printScope: 'day' | 'all';
+  onChangePrintScope: (scope: 'day' | 'all') => void;
+  onTriggerPrint: () => void;
+  showPdfPreview?: boolean;
+  onClosePdfPreview?: () => void;
+  savingKey: string | null;
+  lastSavedKey: string | null;
+}
+
+interface RowDraft {
+  kg1: string;
+  kg2: string;
+  kg3: string;
+  kg4: string;
+}
+
+function findLog(
+  logs: WeightLog[],
+  dayCode: string,
+  exerciseId: string,
+  weekLabel: string,
+): WeightLog | undefined {
+  const id = makeWeightLogId(dayCode, exerciseId, weekLabel);
+  return logs.find((l) => l.id === id);
+}
+
+interface DaySheetContentProps {
+  client: ClientProfile;
+  day: RoutineDay;
+  weightLogs: WeightLog[];
+  onSaveWeightRow: (log: WeightLog) => Promise<void>;
+  onOpenExercise: (exercise: ExerciseItem, dayCode: string, accentHex: string) => void;
+  isPrintClone?: boolean;
+  savingKey: string | null;
+  lastSavedKey: string | null;
+}
+
+const DaySheetContent: React.FC<DaySheetContentProps> = ({
+  client,
+  day,
+  weightLogs,
+  onSaveWeightRow,
+  onOpenExercise,
+  isPrintClone = false,
+  savingKey,
+  lastSavedKey,
+}) => {
+  const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
+
+  // Sync local drafts whenever day or loaded weightLogs change
+  useEffect(() => {
+    const next: Record<string, RowDraft> = {};
+    for (const block of day.blocks) {
+      for (const ex of block.exercises) {
+        for (const w of ex.weeks) {
+          const id = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+          const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+          next[id] = {
+            kg1: existing?.kg1 || '',
+            kg2: existing?.kg2 || '',
+            kg3: existing?.kg3 || '',
+            kg4: existing?.kg4 || '',
+          };
+        }
+      }
+    }
+    setDrafts(next);
+  }, [day, weightLogs]);
+
+  const updateDraftCell = (logId: string, field: keyof RowDraft, value: string) => {
+    const sanitized = value.replace(/[^0-9.,]/g, '').slice(0, 6);
+    setDrafts((prev) => ({
+      ...prev,
+      [logId]: {
+        ...(prev[logId] || { kg1: '', kg2: '', kg3: '', kg4: '' }),
+        [field]: sanitized,
+      },
+    }));
+  };
+
+  const commitRow = async (ex: ExerciseItem, weekLabel: string, override?: RowDraft) => {
+    if (isPrintClone) return;
+    const id = makeWeightLogId(day.dayCode, ex.id, weekLabel);
+    const existing = findLog(weightLogs, day.dayCode, ex.id, weekLabel);
+    const draft = override || drafts[id] || { kg1: '', kg2: '', kg3: '', kg4: '' };
+
+    const unchanged =
+      (existing?.kg1 || '') === draft.kg1 &&
+      (existing?.kg2 || '') === draft.kg2 &&
+      (existing?.kg3 || '') === draft.kg3 &&
+      (existing?.kg4 || '') === draft.kg4;
+
+    if (unchanged) return;
+
+    const hasAnyWeight = [draft.kg1, draft.kg2, draft.kg3, draft.kg4].some(
+      (v) => parseNumericWeight(v) > 0,
+    );
+
+    await onSaveWeightRow({
+      id,
+      dni: client.dni,
+      exerciseKey: ex.id,
+      exerciseName: ex.name,
+      dayCode: day.dayCode,
+      weekLabel,
+      kg1: draft.kg1,
+      kg2: draft.kg2,
+      kg3: draft.kg3,
+      kg4: draft.kg4,
+      completed: hasAnyWeight,
+      rpe: existing?.rpe || '',
+      notes: existing?.notes || '',
+      recordedAt: existing?.recordedAt || new Date().toISOString().split('T')[0],
+    });
+  };
+
+  return (
+    <article className={`bg-white border border-neutral-300 shadow-sm print-sheet ${isPrintClone ? 'p-0 border-0 shadow-none' : 'p-5 sm:p-8 lg:p-10'}`}>
+      {/* Document top line matching Google Docs / PDF header with official brand logo */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-neutral-200">
+        <div>
+          <p className="text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">
+            {day.planLabel || `PLANIFICACIÓN ${client.planNumber} - ${client.fullName.toUpperCase()}`}
+          </p>
+          <p className="text-xs text-neutral-600 mt-0.5">
+            {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <img
+            src="/assets/brand/reactive_isotipo_dark.png"
+            alt=""
+            className="h-5 w-auto object-contain"
+          />
+          <img
+            src="/assets/brand/reactive_logo_dark.png"
+            alt="REACTIVE Club de Entrenamiento"
+            className="h-4 sm:h-5 w-auto object-contain"
+          />
+        </div>
+      </div>
+
+      {/* Signature Day Badge: DÍA "C" */}
+      <div className="flex items-end justify-between gap-4 mb-2">
+        <div className="inline-flex items-center bg-[#111315] px-5 py-1.5 -skew-x-6">
+          <span className="font-sheet italic text-2xl sm:text-3xl font-extrabold uppercase tracking-wider text-white skew-x-6">
+            {day.title}
+          </span>
+        </div>
+        <p className="text-xs text-neutral-500 text-right hidden sm:block max-w-xs">
+          {day.focus}
+        </p>
+      </div>
+
+      {/* Training Blocks matching B1 (Crimson), B2 (Sage Green), B3 (Cobalt Blue) */}
+      <div className="space-y-8 mt-4">
+        {day.blocks.map((block) => (
+          <section key={block.id} className="print-avoid-break">
+            {/* Big Colored Block Header right-aligned with vertical connector tick */}
+            <div className="flex justify-end pr-1.5 mb-0.5">
+              <div className="flex flex-col items-center">
+                <span
+                  className="font-sheet italic text-3xl sm:text-4xl font-extrabold leading-none tracking-tight"
+                  style={{ color: block.colorHex }}
+                >
+                  {block.label}
+                </span>
+                <span
+                  className="w-[2px] h-2.5 mt-0.5"
+                  style={{ backgroundColor: block.colorHex }}
+                />
+              </div>
+            </div>
+
+            {/* Exercises stack inside the block */}
+            <div className="border-t border-l border-neutral-800">
+              {block.exercises.map((ex, exIndex) => {
+                const metricHeader = ex.metricHeader || 'RIR*';
+                const rowCount = ex.weeks.length;
+                const savedBestKg = weightLogs
+                  .filter((l) => l.exerciseKey === ex.id)
+                  .flatMap((l) => [l.kg1, l.kg2, l.kg3, l.kg4])
+                  .map(parseNumericWeight)
+                  .reduce((max, n) => (n > max ? n : max), 0);
+
+                return (
+                  <div
+                    key={ex.id}
+                    className={`flex items-stretch ${exIndex > 0 ? 'border-t-2 border-neutral-900' : ''}`}
+                  >
+                    {/* Main grid content area */}
+                    <div className="flex-1 min-w-0 flex flex-col">
+                      {/* Top Exercise Header Row: Left category label + centered italic title & coach cue */}
+                      <div className="flex flex-col sm:flex-row border-b border-neutral-800">
+                        <div className="sm:w-[116px] shrink-0 px-2.5 py-2.5 sm:border-r border-b sm:border-b-0 border-neutral-800 flex items-center justify-between sm:justify-center bg-[#FAFAFA]">
+                          <span className="text-[11px] font-semibold italic text-neutral-700 text-center leading-tight">
+                            {ex.categoryLabel}
+                          </span>
+                          <span
+                            className="sm:hidden font-sheet italic text-sm font-bold px-1.5 py-0.5 text-white"
+                            style={{ backgroundColor: block.colorHex }}
+                          >
+                            {ex.code}
+                          </span>
+                        </div>
+
+                        <div className="flex-1 px-3 py-2.5 flex items-center justify-between gap-3">
+                          <div className="flex-1 text-center">
+                            <button
+                              type="button"
+                              onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                              className="font-sans italic font-bold text-sm sm:text-[15px] text-[#111315] hover:underline decoration-1 underline-offset-2 text-center leading-snug"
+                            >
+                              {ex.name}
+                            </button>
+                            {ex.coachCue && (
+                              <p className="text-xs italic text-neutral-600 mt-0.5 leading-snug">
+                                {ex.coachCue}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Technique & Progress quick trigger (hidden in print) */}
+                          <div className="no-print flex items-center gap-1.5 shrink-0">
+                            {savedBestKg > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                                title="Ver historial de progreso"
+                                className="hidden md:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono tabular-nums font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                <TrendingUp className="w-3 h-3" />
+                                PR {savedBestKg}kg
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                              title="Ver técnica visual e historial"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-neutral-300 bg-white text-[#111315] hover:border-[#111315] transition-colors whitespace-nowrap shrink-0 min-h-[34px]"
+                            >
+                              <Eye className="w-3.5 h-3.5" style={{ color: block.colorHex }} />
+                              <span className="hidden sm:inline">Técnica</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Responsive scrollable table matching the exact PDF mini-table */}
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse table-fixed min-w-[560px]">
+                          <colgroup>
+                            <col className="w-[116px]" />
+                            <col className="w-[58px]" />
+                            <col className="w-[54px]" />
+                            <col className="w-[58px]" />
+                            <col className="w-[54px]" />
+                            <col className="w-[64px]" />
+                            <col className="w-[64px]" />
+                            <col className="w-[64px]" />
+                            <col className="w-[64px]" />
+                          </colgroup>
+                          <tbody>
+                            {ex.weeks.map((w) => {
+                              const logId = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+                              const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+                              const rowDraft = drafts[logId] || {
+                                kg1: existing?.kg1 || '',
+                                kg2: existing?.kg2 || '',
+                                kg3: existing?.kg3 || '',
+                                kg4: existing?.kg4 || '',
+                              };
+                              const isSaving = savingKey === logId;
+                              const isSaved = lastSavedKey === logId;
+
+                              return (
+                                <tr key={w.weekLabel} className="border-b border-neutral-800 last:border-b-0">
+                                  {/* SEMANA X black italic cell */}
+                                  <td className="bg-[#111315] text-white font-sheet italic font-bold text-xs sm:text-[13px] tracking-wider px-2.5 py-1.5 border-r border-neutral-700 whitespace-nowrap">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span>{w.weekLabel}</span>
+                                      {!isPrintClone && isSaved && (
+                                        <Check className="no-print w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                      )}
+                                      {!isPrintClone && isSaving && (
+                                        <span className="no-print text-[10px] font-sans not-italic font-normal text-neutral-300">
+                                          ...
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  {/* Prescription cells */}
+                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                    {w.sets}
+                                  </td>
+                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                    {w.reps}
+                                  </td>
+                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                    {w.rest}
+                                  </td>
+                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-800 py-1.5">
+                                    {w.rirOrPct || '—'}
+                                  </td>
+                                  {/* Editable Kg 1..4 cells */}
+                                  {(['kg1', 'kg2', 'kg3', 'kg4'] as const).map((field) => (
+                                    <td
+                                      key={field}
+                                      className="p-0 border-r border-neutral-400 last:border-r-0 bg-white focus-within:bg-[#FDF8FA]"
+                                    >
+                                      {isPrintClone ? (
+                                        <div className="h-7 flex items-center justify-center font-mono tabular-nums text-xs font-semibold text-[#111315]">
+                                          {existing?.[field] || ''}
+                                        </div>
+                                      ) : (
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          aria-label={`${ex.name} ${w.weekLabel} ${field.toUpperCase()}`}
+                                          placeholder="—"
+                                          value={rowDraft[field]}
+                                          onChange={(e) => updateDraftCell(logId, field, e.target.value)}
+                                          onBlur={() => commitRow(ex, w.weekLabel)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              (e.target as HTMLInputElement).blur();
+                                            }
+                                          }}
+                                          className="w-full h-9 sm:h-8 text-center font-mono tabular-nums text-xs sm:text-[13px] font-semibold text-[#111315] placeholder:text-neutral-300 bg-transparent focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#111315]"
+                                        />
+                                      )}
+                                    </td>
+                                  ))}
+                                </tr>
+                              );
+                            })}
+
+                            {/* Bottom Black Header Bar matching the attached PDF */}
+                            <tr className="bg-[#111315] text-white font-sheet italic font-bold text-xs tracking-wider uppercase">
+                              <td className="px-2.5 py-1 border-r border-neutral-700 text-[10px] font-sans not-italic font-normal text-neutral-400">
+                                {rowCount === 1 ? 'SEMANA 1-4' : ''}
+                              </td>
+                              <td className="text-center py-1 border-r border-neutral-700">SERIES</td>
+                              <td className="text-center py-1 border-r border-neutral-700">REPS</td>
+                              <td className="text-center py-1 border-r border-neutral-700">PAUSA</td>
+                              <td className="text-center py-1 border-r border-neutral-700">{metricHeader}</td>
+                              <td className="text-center py-1 border-r border-neutral-700">Kg 1</td>
+                              <td className="text-center py-1 border-r border-neutral-700">Kg 2</td>
+                              <td className="text-center py-1 border-r border-neutral-700">Kg 3</td>
+                              <td className="text-center py-1">Kg 4</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Right-side vertical colored block stripe with white italic index number (01, 02, 03...) */}
+                    <div
+                      className="hidden sm:flex w-10 shrink-0 items-center justify-center border-l border-neutral-800"
+                      style={{ backgroundColor: block.colorHex }}
+                      aria-hidden="true"
+                    >
+                      <span className="font-sheet italic text-base font-extrabold text-white tracking-wider">
+                        {ex.code}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {/* Sheet footer */}
+      <footer className="mt-8 pt-4 border-t border-neutral-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
+        <span>
+          Reactive Training Club · {client.objective}
+        </span>
+        <span className="font-mono tabular-nums">
+          Próximo vencimiento: {formatDateEs(client.nextDueDate)}
+        </span>
+      </footer>
+    </article>
+  );
+};
+
+// ---------- Friendly On-Screen Interactive Routine View ----------
+
+const InteractiveDayView: React.FC<DaySheetContentProps> = ({
+  client,
+  day,
+  weightLogs,
+  onSaveWeightRow,
+  onOpenExercise,
+  savingKey,
+  lastSavedKey,
+}) => {
+  const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
+  const [selectedWeek, setSelectedWeek] = useState<string>('ALL');
+
+  const availableWeeks = useMemo(() => {
+    const set = new Set<string>();
+    for (const block of day.blocks) {
+      for (const ex of block.exercises) {
+        for (const w of ex.weeks) {
+          set.add(w.weekLabel);
+        }
+      }
+    }
+    return Array.from(set);
+  }, [day]);
+
+  useEffect(() => {
+    setSelectedWeek('ALL');
+  }, [day.id]);
+
+  useEffect(() => {
+    const next: Record<string, RowDraft> = {};
+    for (const block of day.blocks) {
+      for (const ex of block.exercises) {
+        for (const w of ex.weeks) {
+          const id = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+          const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+          next[id] = {
+            kg1: existing?.kg1 || '',
+            kg2: existing?.kg2 || '',
+            kg3: existing?.kg3 || '',
+            kg4: existing?.kg4 || '',
+          };
+        }
+      }
+    }
+    setDrafts(next);
+  }, [day, weightLogs]);
+
+  const updateDraftCell = (logId: string, field: keyof RowDraft, value: string) => {
+    const sanitized = value.replace(/[^0-9.,]/g, '').slice(0, 6);
+    setDrafts((prev) => ({
+      ...prev,
+      [logId]: {
+        ...(prev[logId] || { kg1: '', kg2: '', kg3: '', kg4: '' }),
+        [field]: sanitized,
+      },
+    }));
+  };
+
+  const commitRow = async (ex: ExerciseItem, weekLabel: string) => {
+    const id = makeWeightLogId(day.dayCode, ex.id, weekLabel);
+    const existing = findLog(weightLogs, day.dayCode, ex.id, weekLabel);
+    const draft = drafts[id] || { kg1: '', kg2: '', kg3: '', kg4: '' };
+
+    const unchanged =
+      (existing?.kg1 || '') === draft.kg1 &&
+      (existing?.kg2 || '') === draft.kg2 &&
+      (existing?.kg3 || '') === draft.kg3 &&
+      (existing?.kg4 || '') === draft.kg4;
+
+    if (unchanged) return;
+
+    const hasAnyWeight = [draft.kg1, draft.kg2, draft.kg3, draft.kg4].some(
+      (v) => parseNumericWeight(v) > 0,
+    );
+
+    await onSaveWeightRow({
+      id,
+      dni: client.dni,
+      exerciseKey: ex.id,
+      exerciseName: ex.name,
+      dayCode: day.dayCode,
+      weekLabel,
+      kg1: draft.kg1,
+      kg2: draft.kg2,
+      kg3: draft.kg3,
+      kg4: draft.kg4,
+      completed: hasAnyWeight,
+      rpe: existing?.rpe || '',
+      notes: existing?.notes || '',
+      recordedAt: existing?.recordedAt || new Date().toISOString().split('T')[0],
+    });
+  };
+
+  const totalExercises = day.blocks.reduce((sum, b) => sum + b.exercises.length, 0);
+
+  return (
+    <div className="space-y-6">
+      {/* Friendly Day Overview Header */}
+      <section className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center bg-[#111315] px-4 py-1 -skew-x-6 rounded-sm">
+              <span className="font-sheet italic text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-white skew-x-6">
+                {day.title}
+              </span>
+            </div>
+            <span className="text-xs text-neutral-500">
+              {day.blocks.length} {day.blocks.length === 1 ? 'bloque' : 'bloques'} ·{' '}
+              {totalExercises} {totalExercises === 1 ? 'ejercicio' : 'ejercicios'}
+            </span>
+          </div>
+          <div>
+            <p className="text-sm font-medium text-[#111315]">
+              {day.focus}
+            </p>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Quick Week Focus Switcher */}
+        {availableWeeks.length > 1 && (
+          <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+            <span className="text-[11px] font-medium text-neutral-500">
+              Ver semana
+            </span>
+            <div className="flex items-center gap-1 p-1 bg-[#F4F5F6] rounded-lg overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setSelectedWeek('ALL')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  selectedWeek === 'ALL'
+                    ? 'bg-white text-[#111315] shadow-sm'
+                    : 'text-neutral-600 hover:text-[#111315]'
+                }`}
+              >
+                Todas
+              </button>
+              {availableWeeks.map((wLabel) => {
+                const shortLabel = wLabel.replace(/SEMANA\s*/i, 'S');
+                return (
+                  <button
+                    key={wLabel}
+                    type="button"
+                    onClick={() => setSelectedWeek(wLabel)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      selectedWeek === wLabel
+                        ? 'bg-[#005cf8] text-white shadow-sm'
+                        : 'text-neutral-600 hover:text-[#111315]'
+                    }`}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Training Blocks as Friendly Cards */}
+      <div className="space-y-6">
+        {day.blocks.map((block) => (
+          <section
+            key={block.id}
+            className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-sm"
+          >
+            {/* Clean Colored Block Header Bar */}
+            <div
+              className="px-5 py-3.5 text-white flex items-center justify-between gap-3"
+              style={{ backgroundColor: block.colorHex }}
+            >
+              <div className="flex items-baseline gap-2.5">
+                <h3 className="font-sheet italic text-2xl sm:text-3xl font-extrabold uppercase tracking-wider leading-none">
+                  {block.label}
+                </h3>
+                <span className="text-xs font-medium text-white/85">
+                  {block.exercises.length}{' '}
+                  {block.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
+                </span>
+              </div>
+              <span className="text-[11px] font-medium text-white/80 hidden sm:inline">
+                Tocá un ejercicio para ver video e historial
+              </span>
+            </div>
+
+            {/* Exercise Cards inside Block */}
+            <div className="divide-y divide-neutral-200">
+              {block.exercises.map((ex) => {
+                const metricHeader = ex.metricHeader || 'RIR*';
+                const metricLabel =
+                  metricHeader === '%'
+                    ? 'Int.'
+                    : metricHeader === 'INT.'
+                    ? 'Int.'
+                    : 'RIR';
+
+                const visibleWeeks =
+                  selectedWeek === 'ALL'
+                    ? ex.weeks
+                    : ex.weeks.filter((w) => w.weekLabel === selectedWeek);
+                const weeksToRender = visibleWeeks.length > 0 ? visibleWeeks : ex.weeks;
+
+                const savedBestKg = weightLogs
+                  .filter((l) => l.exerciseKey === ex.id)
+                  .flatMap((l) => [l.kg1, l.kg2, l.kg3, l.kg4])
+                  .map(parseNumericWeight)
+                  .reduce((max, n) => (n > max ? n : max), 0);
+
+                return (
+                  <div key={ex.id} className="p-4 sm:p-5 space-y-4">
+                    {/* Exercise Header Row */}
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        {/* Number badge matching block color */}
+                        <div
+                          className="w-10 h-10 rounded-lg flex items-center justify-center text-white font-sheet italic text-lg font-extrabold shrink-0"
+                          style={{ backgroundColor: block.colorHex }}
+                        >
+                          {ex.code}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+                            <span className="font-medium text-neutral-600">
+                              {ex.categoryLabel}
+                            </span>
+                            {savedBestKg > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-[#111315] font-semibold">
+                                  PR {savedBestKg} kg
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                            className="mt-0.5 text-left text-base sm:text-lg font-bold text-[#111315] hover:text-[#005cf8] transition-colors leading-snug"
+                          >
+                            {ex.name}
+                          </button>
+                          {ex.coachCue && (
+                            <p className="mt-1 text-xs sm:text-[13px] italic text-neutral-600 leading-relaxed max-w-2xl">
+                              {ex.coachCue}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Friendly Video / Technique Button */}
+                      <button
+                        type="button"
+                        onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 bg-white text-xs font-semibold text-[#111315] hover:border-[#005cf8] hover:text-[#005cf8] transition-colors whitespace-nowrap shrink-0 min-h-[40px] self-start"
+                      >
+                        <Play
+                          className="w-3.5 h-3.5 fill-current"
+                          style={{ color: block.colorHex }}
+                        />
+                        <span>Video e historial</span>
+                      </button>
+                    </div>
+
+                    {/* Friendly Weekly Log Rows (No spreadsheet grid!) */}
+                    <div className="space-y-2.5">
+                      {weeksToRender.map((w) => {
+                        const logId = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+                        const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+                        const rowDraft = drafts[logId] || {
+                          kg1: existing?.kg1 || '',
+                          kg2: existing?.kg2 || '',
+                          kg3: existing?.kg3 || '',
+                          kg4: existing?.kg4 || '',
+                        };
+                        const isSaving = savingKey === logId;
+                        const isSaved = lastSavedKey === logId;
+
+                        return (
+                          <div
+                            key={w.weekLabel}
+                            className="rounded-lg bg-[#F7F8FA] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                          >
+                            {/* Week Label + Readable Prescription */}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+                              <div className="flex items-center gap-2 min-w-[92px]">
+                                <span className="font-sheet italic text-sm font-extrabold uppercase tracking-wider text-[#111315]">
+                                  {w.weekLabel}
+                                </span>
+                                {isSaved && (
+                                  <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#15803D]">
+                                    <Check className="w-3.5 h-3.5" />
+                                    Listo
+                                  </span>
+                                )}
+                                {isSaving && (
+                                  <span className="text-[11px] text-neutral-500">
+                                    Guardando...
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] text-neutral-700 font-mono tabular-nums">
+                                <span>
+                                  <strong className="text-[#111315]">{w.sets}</strong> series
+                                </span>
+                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span>
+                                  <strong className="text-[#111315]">{w.reps}</strong> reps
+                                </span>
+                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span>
+                                  pausa <strong className="text-[#111315]">{w.rest}</strong>
+                                </span>
+                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span>
+                                  {metricLabel}{' '}
+                                  <strong className="text-[#111315]">{w.rirOrPct || '—'}</strong>
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Finger-friendly Kg 1–4 Inputs */}
+                            <div className="grid grid-cols-4 gap-2 w-full lg:w-[300px] shrink-0">
+                              {(['kg1', 'kg2', 'kg3', 'kg4'] as const).map((field, idx) => (
+                                <label key={field} className="block">
+                                  <span className="block text-[10px] font-medium text-neutral-500 mb-0.5 text-center">
+                                    Kg {idx + 1}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label={`${ex.name} ${w.weekLabel} Kg ${idx + 1}`}
+                                    placeholder="—"
+                                    value={rowDraft[field]}
+                                    onChange={(e) => updateDraftCell(logId, field, e.target.value)}
+                                    onBlur={() => commitRow(ex, w.weekLabel)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        (e.target as HTMLInputElement).blur();
+                                      }
+                                    }}
+                                    className="w-full h-10 rounded-md border border-neutral-300 bg-white text-center font-mono tabular-nums text-sm font-semibold text-[#111315] placeholder:text-neutral-300 focus:outline-none focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/15 transition-colors"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      {/* Quiet Footer Info */}
+      <footer className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 px-1">
+        <span>{client.objective}</span>
+        <span className="font-mono tabular-nums">
+          Próximo vencimiento: {formatDateEs(client.nextDueDate)}
+        </span>
+      </footer>
+    </div>
+  );
+};
+
+export const RoutineSheet: React.FC<RoutineSheetProps> = ({
+  client,
+  routines,
+  activeDayCode,
+  onSelectDay,
+  weightLogs,
+  onSaveWeightRow,
+  onOpenExercise,
+  printScope,
+  onChangePrintScope,
+  onTriggerPrint,
+  showPdfPreview = false,
+  onClosePdfPreview,
+  savingKey,
+  lastSavedKey,
+}) => {
+  const [cover, setCover] = useState<PlanCoverData>(() => loadPlanCover(client));
+  const [sessionChecks, setSessionChecks] = useState<Record<string, boolean>>(() =>
+    loadSessionChecks(client.dni),
+  );
+
+  useEffect(() => {
+    setCover(loadPlanCover(client));
+    setSessionChecks(loadSessionChecks(client.dni));
+  }, [client, routines]);
+
+  useEffect(() => {
+    if (!showPdfPreview || !onClosePdfPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClosePdfPreview();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPdfPreview, onClosePdfPreview]);
+
+  const handleToggleCheck = (key: string) => {
+    setSessionChecks((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveSessionChecks(client.dni, next);
+      return next;
+    });
+  };
+
+  const isCoverActive = activeDayCode === 'CARATULA';
+  const activeDay = routines.find((d) => d.dayCode === activeDayCode) || routines[0];
+
+  if (!activeDay && !isCoverActive) {
+    return (
+      <div className="bg-white border border-neutral-200 p-10 text-center">
+        <p className="font-sheet italic text-2xl font-bold text-[#111315]">
+          Todavía no hay rutina cargada
+        </p>
+        <p className="mt-2 text-sm text-neutral-600">
+          Pedile a tu coach que asigne tu planificación semanal desde el panel.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Stacked Toolbar: PREPARACIÓN PARA EL MOVIMIENTO above, Día A / B / C below */}
+      <div className="no-print bg-white border border-neutral-200 p-3.5 sm:p-4 space-y-3">
+        {/* Top Row: PREPARACIÓN PARA EL MOVIMIENTO tab */}
+        <button
+          type="button"
+          onClick={() => onSelectDay('CARATULA')}
+          className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 font-sheet italic text-base sm:text-lg font-extrabold uppercase tracking-wider transition-colors min-h-[44px] ${
+            isCoverActive
+              ? 'bg-[#005cf8] text-white'
+              : 'bg-[#EEF4FF] text-[#005cf8] border border-[#005cf8]/30 hover:bg-[#DDE9FF]'
+          }`}
+        >
+          <Flame className="w-4 h-4 shrink-0" />
+          PREPARACIÓN PARA EL MOVIMIENTO
+        </button>
+
+        {/* Bottom Row: Day tabs (A, B, C...) + Print controls */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+            {routines.map((day) => {
+              const isActive = !isCoverActive && day.dayCode === activeDay?.dayCode;
+              return (
+                <button
+                  key={day.id}
+                  type="button"
+                  onClick={() => onSelectDay(day.dayCode)}
+                  className={`px-4 py-2 font-sheet italic text-base font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                    isActive
+                      ? 'bg-[#111315] text-white'
+                      : 'bg-[#F4F5F6] text-neutral-700 hover:bg-neutral-200'
+                  }`}
+                >
+                  {day.title}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center bg-[#F4F5F6] p-0.5">
+              <button
+                type="button"
+                onClick={() => onChangePrintScope('day')}
+                className={`px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  printScope === 'day'
+                    ? 'bg-white text-[#111315] shadow-sm'
+                    : 'text-neutral-600 hover:text-[#111315]'
+                }`}
+              >
+                Este día
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePrintScope('all')}
+                className={`px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  printScope === 'all'
+                    ? 'bg-white text-[#111315] shadow-sm'
+                    : 'text-neutral-600 hover:text-[#111315]'
+                }`}
+              >
+                Semana completa
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onTriggerPrint}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#111315] text-white text-xs font-semibold hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir PDF
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Quiet usage guidance */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 px-1">
+        {isCoverActive ? (
+          <span>
+            La <strong className="text-neutral-700">Preparación para el movimiento</strong> se realiza antes de cada sesión. Al imprimir{' '}
+            <strong className="text-neutral-700">Semana completa</strong> en PDF se agrega automáticamente la carátula con tu ficha.
+          </span>
+        ) : (
+          <>
+            <span>
+              Completá tus kilos en <strong className="text-neutral-700">Kg 1–4</strong>: se guardan automáticamente al salir de cada celda.
+            </span>
+            <span>
+              Tocá cualquier ejercicio para ver el <strong className="text-neutral-700">video técnico</strong> y tu historial.
+            </span>
+          </>
+        )}
+      </div>
+
+      {/* Interactive On-Screen Sheet (Friendly App Cards) */}
+      <div className="no-print">
+        {isCoverActive ? (
+          <PlanCoverSheet
+            client={client}
+            cover={cover}
+            routines={routines}
+            sessionChecks={sessionChecks}
+            onToggleCheck={handleToggleCheck}
+            onSelectDay={onSelectDay}
+            showCoverTable={false}
+          />
+        ) : (
+          activeDay && (
+            <InteractiveDayView
+              client={client}
+              day={activeDay}
+              weightLogs={weightLogs}
+              onSaveWeightRow={onSaveWeightRow}
+              onOpenExercise={onOpenExercise}
+              savingKey={savingKey}
+              lastSavedKey={lastSavedKey}
+            />
+          )
+        )}
+      </div>
+
+      {/* Dedicated Print-Only Output (includes Carátula + Prep. on Page 1 for Semana completa) */}
+      <div className="hidden print-only">
+        {(printScope === 'all' || isCoverActive) && (
+          <div className={printScope === 'all' ? 'print-day-break' : ''}>
+            <PlanCoverSheet
+              client={client}
+              cover={cover}
+              routines={routines}
+              sessionChecks={sessionChecks}
+              isPrintClone
+            />
+          </div>
+        )}
+        {(printScope === 'all' ? routines : isCoverActive ? [] : activeDay ? [activeDay] : []).map(
+          (day) => (
+            <div key={day.id} className="print-day-break">
+              <DaySheetContent
+                client={client}
+                day={day}
+                weightLogs={weightLogs}
+                onSaveWeightRow={onSaveWeightRow}
+                onOpenExercise={onOpenExercise}
+                isPrintClone
+                savingKey={null}
+                lastSavedKey={null}
+              />
+            </div>
+          ),
+        )}
+      </div>
+
+      {/* Floating PDF Print Preview Modal */}
+      {showPdfPreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vista previa para imprimir PDF"
+          className="no-print fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+          onClick={() => onClosePdfPreview?.()}
+        >
+          <div
+            className="w-full max-w-5xl max-h-[94vh] bg-[#E5E7EB] border border-neutral-400 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Top Bar directly above the preview pages */}
+            <div className="bg-[#0A0A0C] text-white px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/15 shrink-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="font-sheet italic text-base sm:text-lg font-extrabold uppercase tracking-wider">
+                  Vista previa PDF
+                </h3>
+                <span className="text-[11px] font-mono text-neutral-400">
+                  {(printScope === 'all' ? routines.length + 1 : 1)}{' '}
+                  {(printScope === 'all' ? routines.length + 1 : 1) === 1 ? 'página' : 'páginas'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center bg-white/10 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onChangePrintScope('day')}
+                    className={`px-2.5 py-1 font-medium transition-colors ${
+                      printScope === 'day'
+                        ? 'bg-white text-[#0A0A0C] font-semibold'
+                        : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    Este día
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangePrintScope('all')}
+                    className={`px-2.5 py-1 font-medium transition-colors ${
+                      printScope === 'all'
+                        ? 'bg-white text-[#0A0A0C] font-semibold'
+                        : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    Semana completa
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onClosePdfPreview?.()}
+                  aria-label="Cerrar vista previa"
+                  className="p-1.5 text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Paper Preview Area */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+              {(() => {
+                const includeCover = printScope === 'all' || isCoverActive;
+                const previewDays =
+                  printScope === 'all'
+                    ? routines
+                    : isCoverActive
+                    ? []
+                    : activeDay
+                    ? [activeDay]
+                    : [];
+                const totalPages = (includeCover ? 1 : 0) + previewDays.length;
+                let pageNum = 0;
+
+                return (
+                  <>
+                    {includeCover && (() => {
+                      pageNum += 1;
+                      return (
+                        <div className="max-w-[820px] mx-auto space-y-1.5">
+                          <p className="text-[11px] font-mono text-neutral-600 text-right">
+                            Página {pageNum} de {totalPages} · Carátula y Preparación
+                          </p>
+                          <div className="bg-white border border-neutral-300 shadow-lg p-5 sm:p-8">
+                            <PlanCoverSheet
+                              client={client}
+                              cover={cover}
+                              routines={routines}
+                              sessionChecks={sessionChecks}
+                              isPrintClone
+                              showCoverTable
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {previewDays.map((day) => {
+                      pageNum += 1;
+                      return (
+                        <div key={`prev-${day.id}`} className="max-w-[820px] mx-auto space-y-1.5">
+                          <p className="text-[11px] font-mono text-neutral-600 text-right">
+                            Página {pageNum} de {totalPages} · {day.title}
+                          </p>
+                          <div className="bg-white border border-neutral-300 shadow-lg p-5 sm:p-8">
+                            <DaySheetContent
+                              client={client}
+                              day={day}
+                              weightLogs={weightLogs}
+                              onSaveWeightRow={onSaveWeightRow}
+                              onOpenExercise={onOpenExercise}
+                              isPrintClone
+                              savingKey={null}
+                              lastSavedKey={null}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
