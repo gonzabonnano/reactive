@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { SEED_CLIENTS } from '../data/seedData';
-import { cleanDni, getPaymentStatusLabel } from '../lib/utils';
+import { cleanDni } from '../lib/utils';
 
 interface DniLoginProps {
   loading: boolean;
@@ -68,34 +67,6 @@ export const DniLogin: React.FC<DniLoginProps> = ({
               registrar los kilos semana a semana, consultar el video técnico de cada ejercicio y revisar
               el vencimiento de tu cuota.
             </p>
-
-            {/* Quick preview profiles for immediate testing */}
-            <div className="mt-10 pt-6 border-t border-white/10">
-              <p className="text-xs font-semibold text-neutral-400 mb-3">
-                Perfiles de demostración disponibles
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {SEED_CLIENTS.map((c) => (
-                  <button
-                    key={c.dni}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => onSubmitDni(c.dni)}
-                    className="text-left p-3.5 bg-[#14171D] border border-white/10 hover:border-[#005cf8] transition-colors group"
-                  >
-                    <div className="font-semibold text-sm text-white truncate group-hover:text-[#6EA8FF] transition-colors">
-                      {c.fullName}
-                    </div>
-                    <div className="mt-1 text-xs font-mono tabular-nums text-neutral-400">
-                      DNI {c.dni}
-                    </div>
-                    <div className="mt-1.5 text-xs text-neutral-300">
-                      Plan {c.planNumber} · {getPaymentStatusLabel(c.paymentStatus)}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* Right Entry Form Sheet */}

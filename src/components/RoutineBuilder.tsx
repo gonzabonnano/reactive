@@ -331,19 +331,57 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   };
 
   const handleAddBlock = (blockCode: BlockColorKey) => {
-    updateActiveDay((day) => ({
-      ...day,
-      blocks: [
-        ...day.blocks,
-        {
-          id: `blk_${day.dayCode}_${blockCode}_${Date.now().toString().slice(-3)}`,
-          code: blockCode,
-          label: blockCode,
-          colorHex: BLOCK_COLORS[blockCode],
-          exercises: [],
-        },
-      ],
-    }));
+    const blockOrder: BlockColorKey[] = ['B1', 'B2', 'B3', 'B4'];
+    const targetRank = blockOrder.indexOf(blockCode);
+
+    updateActiveDay((day) => {
+      const newBlock = {
+        id: `blk_${day.dayCode}_${blockCode}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        code: blockCode,
+        label: blockCode,
+        colorHex: BLOCK_COLORS[blockCode],
+        exercises: [],
+      };
+
+      // Insert right after the last block of the same group (B1, B2, B3, B4)
+      let lastSameIdx = -1;
+      for (let i = day.blocks.length - 1; i >= 0; i -= 1) {
+        if (day.blocks[i].code.toUpperCase() === blockCode) {
+          lastSameIdx = i;
+          break;
+        }
+      }
+
+      let insertIdx = day.blocks.length;
+      if (lastSameIdx !== -1) {
+        insertIdx = lastSameIdx + 1;
+      } else {
+        // No block of this code yet: place right after the last lower-ranked block (B1 < B2 < B3 < B4)
+        let lastEarlierIdx = -1;
+        let hasHigherRanked = false;
+        for (let i = 0; i < day.blocks.length; i += 1) {
+          const rank = blockOrder.indexOf(day.blocks[i].code.toUpperCase() as BlockColorKey);
+          if (rank !== -1 && rank < targetRank) {
+            lastEarlierIdx = i;
+          } else if (rank !== -1 && rank > targetRank) {
+            hasHigherRanked = true;
+          }
+        }
+        if (lastEarlierIdx !== -1) {
+          insertIdx = lastEarlierIdx + 1;
+        } else if (hasHigherRanked) {
+          insertIdx = 0;
+        }
+      }
+
+      const nextBlocks = [...day.blocks];
+      nextBlocks.splice(insertIdx, 0, newBlock);
+
+      return {
+        ...day,
+        blocks: nextBlocks,
+      };
+    });
   };
 
   const handleCatalogPick = (cat: CatalogExercise) => {

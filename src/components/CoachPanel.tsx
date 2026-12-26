@@ -61,11 +61,13 @@ type CoachSubTab = 'caja' | 'planificar' | 'evaluaciones' | 'coaches';
 interface CoachPanelProps {
   onOpenClientByDni: (dni: string) => void;
   onClientDataChanged?: (dni: string) => void;
+  onCoachLoggedIn?: () => void;
 }
 
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   onOpenClientByDni,
   onClientDataChanged,
+  onCoachLoggedIn,
 }) => {
   const [sessionReady, setSessionReady] = useState(false);
   const [activeCoach, setActiveCoach] = useState<CoachAccount | null>(null);
@@ -183,6 +185,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       setLoginPass('');
       setSubTab('caja');
       setFeedback(null);
+      onCoachLoggedIn?.();
     } finally {
       setLoginBusy(false);
     }

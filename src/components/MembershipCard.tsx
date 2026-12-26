@@ -160,7 +160,7 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 border border-white/20 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/50 transition-colors whitespace-nowrap self-start sm:self-center"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Cambiar DNI
+            Cerrar sesión
           </button>
         </div>
       </div>

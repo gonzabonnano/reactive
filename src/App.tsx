@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   ClipboardList,
   CreditCard,
-  Home,
   LogOut,
   Printer,
   ShieldCheck,
@@ -19,7 +19,12 @@ import { MembershipCard } from './components/MembershipCard';
 import { PaymentsView } from './components/PaymentsView';
 import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
-import { loadClientAvatar, saveClientAvatar } from './lib/adminStore';
+import {
+  clearSessionCoach,
+  getSessionCoach,
+  loadClientAvatar,
+  saveClientAvatar,
+} from './lib/adminStore';
 import { testConnection } from './lib/firebase';
 import {
   DataSourceMode,
@@ -56,6 +61,7 @@ function AppContent() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'home' | 'portal' | 'coach'>('home');
+  const [previewingAsCoach, setPreviewingAsCoach] = useState(false);
 
   const [selectedExercise, setSelectedExercise] = useState<SelectedExerciseState | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -84,13 +90,53 @@ function AppContent() {
     };
   }, [isotipoMenuOpen]);
 
+  const clearStudentSession = () => {
+    localStorage.removeItem(LAST_DNI_KEY);
+    setClient(null);
+    setPayments([]);
+    setRoutines([]);
+    setWeightLogs([]);
+    setSelectedExercise(null);
+    setAvatarUrl(null);
+    setShowAvatarModal(false);
+    setShowPdfPreview(false);
+    setIsotipoMenuOpen(false);
+    setLoginError(null);
+  };
+
+  const goToCoach = () => {
+    clearStudentSession();
+    setPreviewingAsCoach(false);
+    setViewMode('coach');
+  };
+
+  const goToStudentPortal = () => {
+    clearSessionCoach();
+    setPreviewingAsCoach(false);
+    setActiveTab('rutina');
+    setViewMode('portal');
+  };
+
   useEffect(() => {
     testConnection();
-    const savedDni = localStorage.getItem(LAST_DNI_KEY);
-    if (savedDni) {
-      // Preload saved student profile silently so clicking "Ir a mi plan de entrenamiento" opens instantly
-      handleLookupDni(savedDni, true, true);
-    }
+    let cancelled = false;
+    (async () => {
+      const coachSession = await getSessionCoach();
+      if (cancelled) return;
+      if (coachSession) {
+        // Keep coach and student sessions mutually exclusive on load
+        localStorage.removeItem(LAST_DNI_KEY);
+        return;
+      }
+      const savedDni = localStorage.getItem(LAST_DNI_KEY);
+      if (savedDni) {
+        // Preload saved student profile silently so clicking "Ir a mi plan de entrenamiento" opens instantly
+        handleLookupDni(savedDni, true, true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -99,6 +145,7 @@ function AppContent() {
     silent = false,
     stayOnHome = false,
     preserveTab = false,
+    fromCoach = false,
   ) => {
     setLoginLoading(true);
     setLoginError(null);
@@ -107,12 +154,23 @@ function AppContent() {
       if (!bundle) {
         if (!silent) {
           setLoginError(
-            'No encontramos un perfil con ese DNI. Probá con 40123456, 38456789 o 42891034.',
+            'No encontramos un perfil con ese DNI. Verificá que esté bien escrito e intentá nuevamente.',
           );
         } else {
           localStorage.removeItem(LAST_DNI_KEY);
         }
         return;
+      }
+
+      if (fromCoach) {
+        // Viewing a student ficha from the Coach Panel must not persist as a student login
+        localStorage.removeItem(LAST_DNI_KEY);
+        setPreviewingAsCoach(true);
+      } else if (!stayOnHome && !preserveTab) {
+        // Normal student login clears any lingering coach session
+        clearSessionCoach();
+        setPreviewingAsCoach(false);
+        localStorage.setItem(LAST_DNI_KEY, bundle.client.dni);
       }
 
       setClient(bundle.client);
@@ -132,7 +190,6 @@ function AppContent() {
         setActiveDayCode(preferred.dayCode);
       }
 
-      localStorage.setItem(LAST_DNI_KEY, bundle.client.dni);
       if (!stayOnHome && !preserveTab) {
         setActiveTab('rutina');
       }
@@ -146,17 +203,15 @@ function AppContent() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem(LAST_DNI_KEY);
-    setClient(null);
-    setPayments([]);
-    setRoutines([]);
-    setWeightLogs([]);
-    setSelectedExercise(null);
-    setAvatarUrl(null);
-    setShowAvatarModal(false);
-    setShowPdfPreview(false);
+    const returnToCoach = previewingAsCoach;
+    clearStudentSession();
+    setPreviewingAsCoach(false);
+    if (returnToCoach) {
+      setViewMode('coach');
+      return;
+    }
+    clearSessionCoach();
     setViewMode('portal');
-    setLoginError(null);
   };
 
   const handleSaveWeightRow = async (log: WeightLog) => {
@@ -185,14 +240,14 @@ function AppContent() {
   if (viewMode === 'home') {
     return (
       <LandingPage
-        onGoToStudentPlan={() => setViewMode('portal')}
-        onGoToCoach={() => setViewMode('coach')}
+        onGoToStudentPlan={goToStudentPortal}
+        onGoToCoach={goToCoach}
       />
     );
   }
 
-  // Coach standalone screen
-  if (viewMode === 'coach' && !client) {
+  // Coach standalone screen (mutually exclusive from any student session)
+  if (viewMode === 'coach') {
     return (
       <div className="min-h-screen bg-[#F6F7F8]">
         <header className="no-print bg-[#0A0A0C] border-b border-white/10 px-6 py-3.5">
@@ -215,16 +270,19 @@ function AppContent() {
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode('portal')}
+                onClick={goToStudentPortal}
                 className="px-3.5 py-2 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap shrink-0"
               >
-                Ir a mi plan
+                Portal Alumnos
               </button>
             </div>
           </div>
         </header>
         <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-          <CoachPanel onOpenClientByDni={(dni) => handleLookupDni(dni)} />
+          <CoachPanel
+            onOpenClientByDni={(dni) => handleLookupDni(dni, false, false, false, true)}
+            onCoachLoggedIn={() => clearStudentSession()}
+          />
         </main>
       </div>
     );
@@ -237,14 +295,14 @@ function AppContent() {
         loading={loginLoading}
         errorMessage={loginError}
         onSubmitDni={(dni) => handleLookupDni(dni)}
-        onOpenCoach={() => setViewMode('coach')}
+        onOpenCoach={goToCoach}
         onBackToHome={() => setViewMode('home')}
       />
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F7F8] flex flex-col pb-20 md:pb-10">
+    <div className="min-h-screen bg-[#F6F7F8] flex flex-col pb-20 md:pb-10 print:min-h-0 print:bg-white print:pb-0">
       {/* Top Bar Contract: Black floating menu with white logo + isotipo and #005cf8 primary action */}
       <header className="no-print sticky top-0 z-30 bg-[#0A0A0C]/95 backdrop-blur-md border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-8">
@@ -258,14 +316,13 @@ function AppContent() {
             <img src="/assets/brand/reactive_logo_white.png" alt="REACTIVE Club de Entrenamiento" className="h-7 sm:h-8 w-auto object-contain" />
           </button>
 
-          {/* Zone 2: Clean single-line navigation links */}
+          {/* Zone 2: Clean single-line student navigation links (no coach controls visible) */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
             {(
               [
                 { id: 'rutina', label: 'Rutina' },
                 { id: 'pagos', label: 'Pagos' },
                 { id: 'progreso', label: 'Progreso' },
-                { id: 'coach', label: 'Coach' },
               ] as const
             ).map((item) => (
               <button
@@ -306,132 +363,82 @@ function AppContent() {
               >
                 <div className="px-3.5 py-2 border-b border-white/10">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-[#6EA8FF]">
-                    {activeTab === 'coach' ? 'Perfil Coach' : 'Perfil Alumno'}
+                    Perfil Alumno
                   </p>
                   <p className="text-xs font-semibold truncate mt-0.5">
-                    {activeTab === 'coach' ? 'Gestión REACTIVE' : client.fullName}
+                    {client.fullName}
                   </p>
                 </div>
 
-                {activeTab === 'coach' ? (
-                  <div className="py-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('rutina');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <ClipboardList className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Ver ficha del alumno
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setViewMode('home');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <Home className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Ir al inicio
-                    </button>
-                    <div className="my-1 border-t border-white/10" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsotipoMenuOpen(false);
-                        handleLogout();
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Salir de la ficha actual
-                    </button>
-                  </div>
-                ) : (
-                  <div className="py-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('rutina');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <ClipboardList className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Mi rutina
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('pagos');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <CreditCard className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Pagos y vencimientos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('progreso');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <TrendingUp className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Mi progreso
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsotipoMenuOpen(false);
-                        handleTriggerPrint();
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Imprimir / Descargar PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsotipoMenuOpen(false);
-                        setShowAvatarModal(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Foto de perfil
-                    </button>
-                    <div className="my-1 border-t border-white/10" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('coach');
-                        setIsotipoMenuOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Panel de Coaches
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsotipoMenuOpen(false);
-                        handleLogout();
-                      }}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Cambiar DNI
-                    </button>
-                  </div>
-                )}
+                <div className="py-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('rutina');
+                      setIsotipoMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                    Mi rutina
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('pagos');
+                      setIsotipoMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                  >
+                    <CreditCard className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                    Pagos y vencimientos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('progreso');
+                      setIsotipoMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                    Mi progreso
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsotipoMenuOpen(false);
+                      handleTriggerPrint();
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                    Imprimir / Descargar PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsotipoMenuOpen(false);
+                      setShowAvatarModal(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                    Foto de perfil
+                  </button>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsotipoMenuOpen(false);
+                      handleLogout();
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    {previewingAsCoach ? 'Volver al Panel Coach' : 'Cerrar sesión'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -439,7 +446,24 @@ function AppContent() {
       </header>
 
       {/* Main Content Workspace */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 print:max-w-none print:m-0 print:p-0 print:space-y-0">
+        {previewingAsCoach && (
+          <div className="no-print bg-[#0A0A0C] text-white border border-[#005cf8]/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 text-xs text-neutral-200">
+              <ShieldCheck className="w-4 h-4 text-[#6EA8FF] shrink-0" />
+              Vista previa de la ficha de <strong className="text-white">{client.fullName}</strong> (solo visible desde sesión de Coach)
+            </span>
+            <button
+              type="button"
+              onClick={goToCoach}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Volver al Panel Coach
+            </button>
+          </div>
+        )}
+
         {/* Student Membership Card with Circular Editable Photo */}
         <MembershipCard
           client={client}
@@ -478,28 +502,19 @@ function AppContent() {
           <ProgressView routines={routines} weightLogs={weightLogs} />
         )}
 
-        {activeTab === 'coach' && (
-          <CoachPanel
-            onOpenClientByDni={(dni) => handleLookupDni(dni)}
-            onClientDataChanged={(dni) => {
-              if (client.dni === dni) handleLookupDni(dni, true, false, true);
-            }}
-          />
-        )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation (< 15% viewport height) */}
+      {/* Mobile Bottom Thumb-Zone Navigation (< 15% viewport height, student-only tabs) */}
       <nav
         aria-label="Navegación móvil"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-neutral-200 pb-safe"
       >
-        <div className="grid grid-cols-4 h-14">
+        <div className="grid grid-cols-3 h-14">
           {(
             [
               { id: 'rutina', label: 'Rutina', icon: ClipboardList },
               { id: 'pagos', label: 'Pagos', icon: CreditCard },
               { id: 'progreso', label: 'Progreso', icon: TrendingUp },
-              { id: 'coach', label: 'Coach', icon: ShieldCheck },
             ] as const
           ).map((item) => {
             const Icon = item.icon;

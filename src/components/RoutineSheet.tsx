@@ -9,6 +9,7 @@ import {
 import { ClientProfile, ExerciseItem, PlanCoverSheet as PlanCoverData, RoutineDay, WeightLog } from '../types';
 import { formatDateEs, parseNumericWeight } from '../lib/utils';
 import { PlanCoverSheet } from './PlanCoverSheet';
+import { PrintFitPage } from './PrintFitPage';
 
 interface RoutineSheetProps {
   client: ClientProfile;
@@ -135,9 +136,9 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
   };
 
   return (
-    <article className={`bg-white border border-neutral-300 shadow-sm print-sheet ${isPrintClone ? 'p-0 border-0 shadow-none' : 'p-5 sm:p-8 lg:p-10'}`}>
+    <article className={`bg-white print-sheet ${isPrintClone ? 'p-0 border-0 shadow-none' : 'border border-neutral-300 shadow-sm p-5 sm:p-8 lg:p-10'}`}>
       {/* Document top line matching Google Docs / PDF header with official brand logo */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-neutral-200">
+      <div className={`flex items-center justify-between gap-4 border-b border-neutral-200 ${isPrintClone ? 'pb-2 mb-3' : 'flex-wrap pb-4 mb-5'}`}>
         <div>
           <p className="text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">
             {day.planLabel || `PLANIFICACIÓN ${client.planNumber} - ${client.fullName.toUpperCase()}`}
@@ -161,32 +162,32 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
       </div>
 
       {/* Signature Day Badge: DÍA "C" */}
-      <div className="flex items-end justify-between gap-4 mb-2">
-        <div className="inline-flex items-center bg-[#111315] px-5 py-1.5 -skew-x-6">
-          <span className="font-sheet italic text-2xl sm:text-3xl font-extrabold uppercase tracking-wider text-white skew-x-6">
+      <div className={`flex items-end justify-between gap-4 ${isPrintClone ? 'mb-1' : 'mb-2'}`}>
+        <div className={`inline-flex items-center bg-[#111315] -skew-x-6 ${isPrintClone ? 'px-4 py-1' : 'px-5 py-1.5'}`}>
+          <span className={`font-sheet italic font-extrabold uppercase tracking-wider text-white skew-x-6 ${isPrintClone ? 'text-2xl' : 'text-2xl sm:text-3xl'}`}>
             {day.title}
           </span>
         </div>
-        <p className="text-xs text-neutral-500 text-right hidden sm:block max-w-xs">
+        <p className={`text-xs text-neutral-500 text-right max-w-xs ${isPrintClone ? 'block' : 'hidden sm:block'}`}>
           {day.focus}
         </p>
       </div>
 
       {/* Training Blocks matching B1 (Crimson), B2 (Sage Green), B3 (Cobalt Blue) */}
-      <div className="space-y-8 mt-4">
+      <div className={isPrintClone ? 'space-y-4 mt-2' : 'space-y-8 mt-4'}>
         {day.blocks.map((block) => (
           <section key={block.id} className="print-avoid-break">
             {/* Big Colored Block Header right-aligned with vertical connector tick */}
             <div className="flex justify-end pr-1.5 mb-0.5">
               <div className="flex flex-col items-center">
                 <span
-                  className="font-sheet italic text-3xl sm:text-4xl font-extrabold leading-none tracking-tight"
+                  className={`font-sheet italic font-extrabold leading-none tracking-tight ${isPrintClone ? 'text-2xl' : 'text-3xl sm:text-4xl'}`}
                   style={{ color: block.colorHex }}
                 >
                   {block.label}
                 </span>
                 <span
-                  className="w-[2px] h-2.5 mt-0.5"
+                  className={`w-[2px] mt-0.5 ${isPrintClone ? 'h-1.5' : 'h-2.5'}`}
                   style={{ backgroundColor: block.colorHex }}
                 />
               </div>
@@ -211,30 +212,38 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                     {/* Main grid content area */}
                     <div className="flex-1 min-w-0 flex flex-col">
                       {/* Top Exercise Header Row: Left category label + centered italic title & coach cue */}
-                      <div className="flex flex-col sm:flex-row border-b border-neutral-800">
-                        <div className="sm:w-[116px] shrink-0 px-2.5 py-2.5 sm:border-r border-b sm:border-b-0 border-neutral-800 flex items-center justify-between sm:justify-center bg-[#FAFAFA]">
+                      <div className={`flex border-b border-neutral-800 ${isPrintClone ? 'flex-row' : 'flex-col sm:flex-row'}`}>
+                        <div className={`shrink-0 flex items-center bg-[#FAFAFA] border-neutral-800 ${isPrintClone ? 'w-[104px] px-2 py-1.5 border-r justify-center' : 'sm:w-[116px] px-2.5 py-2.5 sm:border-r border-b sm:border-b-0 justify-between sm:justify-center'}`}>
                           <span className="text-[11px] font-semibold italic text-neutral-700 text-center leading-tight">
                             {ex.categoryLabel}
                           </span>
-                          <span
-                            className="sm:hidden font-sheet italic text-sm font-bold px-1.5 py-0.5 text-white"
-                            style={{ backgroundColor: block.colorHex }}
-                          >
-                            {ex.code}
-                          </span>
+                          {!isPrintClone && (
+                            <span
+                              className="sm:hidden font-sheet italic text-sm font-bold px-1.5 py-0.5 text-white"
+                              style={{ backgroundColor: block.colorHex }}
+                            >
+                              {ex.code}
+                            </span>
+                          )}
                         </div>
 
-                        <div className="flex-1 px-3 py-2.5 flex items-center justify-between gap-3">
+                        <div className={`flex-1 flex items-center justify-between gap-3 ${isPrintClone ? 'px-2.5 py-1.5' : 'px-3 py-2.5'}`}>
                           <div className="flex-1 text-center">
-                            <button
-                              type="button"
-                              onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
-                              className="font-sans italic font-bold text-sm sm:text-[15px] text-[#111315] hover:underline decoration-1 underline-offset-2 text-center leading-snug"
-                            >
-                              {ex.name}
-                            </button>
+                            {isPrintClone ? (
+                              <span className="font-sans italic font-bold text-[13px] text-[#111315] text-center leading-tight block">
+                                {ex.name}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                                className="font-sans italic font-bold text-sm sm:text-[15px] text-[#111315] hover:underline decoration-1 underline-offset-2 text-center leading-snug"
+                              >
+                                {ex.name}
+                              </button>
+                            )}
                             {ex.coachCue && (
-                              <p className="text-xs italic text-neutral-600 mt-0.5 leading-snug">
+                              <p className={`italic text-neutral-600 leading-snug ${isPrintClone ? 'text-[10.5px] mt-0.5' : 'text-xs mt-0.5'}`}>
                                 {ex.coachCue}
                               </p>
                             )}
@@ -267,18 +276,18 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                       </div>
 
                       {/* Responsive scrollable table matching the exact PDF mini-table */}
-                      <div className="overflow-x-auto">
-                        <table className="w-full border-collapse table-fixed min-w-[560px]">
+                      <div className={isPrintClone ? '' : 'overflow-x-auto'}>
+                        <table className={`w-full border-collapse table-fixed ${isPrintClone ? '' : 'min-w-[560px]'}`}>
                           <colgroup>
-                            <col className="w-[116px]" />
-                            <col className="w-[58px]" />
-                            <col className="w-[54px]" />
-                            <col className="w-[58px]" />
-                            <col className="w-[54px]" />
-                            <col className="w-[64px]" />
-                            <col className="w-[64px]" />
-                            <col className="w-[64px]" />
-                            <col className="w-[64px]" />
+                            <col className={isPrintClone ? 'w-[104px]' : 'w-[116px]'} />
+                            <col className={isPrintClone ? 'w-[10%]' : 'w-[58px]'} />
+                            <col className={isPrintClone ? 'w-[10%]' : 'w-[54px]'} />
+                            <col className={isPrintClone ? 'w-[10%]' : 'w-[58px]'} />
+                            <col className={isPrintClone ? 'w-[10%]' : 'w-[54px]'} />
+                            <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                            <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                            <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                            <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
                           </colgroup>
                           <tbody>
                             {ex.weeks.map((w) => {
@@ -296,7 +305,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                               return (
                                 <tr key={w.weekLabel} className="border-b border-neutral-800 last:border-b-0">
                                   {/* SEMANA X black italic cell */}
-                                  <td className="bg-[#111315] text-white font-sheet italic font-bold text-xs sm:text-[13px] tracking-wider px-2.5 py-1.5 border-r border-neutral-700 whitespace-nowrap">
+                                  <td className={`bg-[#111315] text-white font-sheet italic font-bold tracking-wider border-r border-neutral-700 whitespace-nowrap ${isPrintClone ? 'text-[11px] px-2 py-0.5' : 'text-xs sm:text-[13px] px-2.5 py-1.5'}`}>
                                     <div className="flex items-center justify-between gap-1">
                                       <span>{w.weekLabel}</span>
                                       {!isPrintClone && isSaved && (
@@ -310,16 +319,16 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                                     </div>
                                   </td>
                                   {/* Prescription cells */}
-                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                  <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
                                     {w.sets}
                                   </td>
-                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                  <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
                                     {w.reps}
                                   </td>
-                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-400 py-1.5">
+                                  <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
                                     {w.rest}
                                   </td>
-                                  <td className="text-center font-mono tabular-nums text-xs sm:text-[13px] font-medium text-[#111315] border-r border-neutral-800 py-1.5">
+                                  <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-800 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
                                     {w.rirOrPct || '—'}
                                   </td>
                                   {/* Editable Kg 1..4 cells */}
@@ -329,7 +338,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                                       className="p-0 border-r border-neutral-400 last:border-r-0 bg-white focus-within:bg-[#FDF8FA]"
                                     >
                                       {isPrintClone ? (
-                                        <div className="h-7 flex items-center justify-center font-mono tabular-nums text-xs font-semibold text-[#111315]">
+                                        <div className="h-[22px] flex items-center justify-center font-mono tabular-nums text-[11px] font-semibold text-[#111315]">
                                           {existing?.[field] || ''}
                                         </div>
                                       ) : (
@@ -356,18 +365,18 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                             })}
 
                             {/* Bottom Black Header Bar matching the attached PDF */}
-                            <tr className="bg-[#111315] text-white font-sheet italic font-bold text-xs tracking-wider uppercase">
-                              <td className="px-2.5 py-1 border-r border-neutral-700 text-[10px] font-sans not-italic font-normal text-neutral-400">
+                            <tr className={`bg-[#111315] text-white font-sheet italic font-bold tracking-wider uppercase ${isPrintClone ? 'text-[10px]' : 'text-xs'}`}>
+                              <td className={`border-r border-neutral-700 font-sans not-italic font-normal text-neutral-400 ${isPrintClone ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[10px]'}`}>
                                 {rowCount === 1 ? 'SEMANA 1-4' : ''}
                               </td>
-                              <td className="text-center py-1 border-r border-neutral-700">SERIES</td>
-                              <td className="text-center py-1 border-r border-neutral-700">REPS</td>
-                              <td className="text-center py-1 border-r border-neutral-700">PAUSA</td>
-                              <td className="text-center py-1 border-r border-neutral-700">{metricHeader}</td>
-                              <td className="text-center py-1 border-r border-neutral-700">Kg 1</td>
-                              <td className="text-center py-1 border-r border-neutral-700">Kg 2</td>
-                              <td className="text-center py-1 border-r border-neutral-700">Kg 3</td>
-                              <td className="text-center py-1">Kg 4</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>SERIES</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>REPS</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>PAUSA</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>{metricHeader}</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 1</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 2</td>
+                              <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 3</td>
+                              <td className={`text-center ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 4</td>
                             </tr>
                           </tbody>
                         </table>
@@ -376,11 +385,11 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
 
                     {/* Right-side vertical colored block stripe with white italic index number (01, 02, 03...) */}
                     <div
-                      className="hidden sm:flex w-10 shrink-0 items-center justify-center border-l border-neutral-800"
+                      className={`${isPrintClone ? 'flex w-8' : 'hidden sm:flex w-10'} shrink-0 items-center justify-center border-l border-neutral-800`}
                       style={{ backgroundColor: block.colorHex }}
                       aria-hidden="true"
                     >
-                      <span className="font-sheet italic text-base font-extrabold text-white tracking-wider">
+                      <span className={`font-sheet italic font-extrabold text-white tracking-wider ${isPrintClone ? 'text-sm' : 'text-base'}`}>
                         {ex.code}
                       </span>
                     </div>
@@ -393,7 +402,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
       </div>
 
       {/* Sheet footer */}
-      <footer className="mt-8 pt-4 border-t border-neutral-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
+      <footer className={`border-t border-neutral-200 flex items-center justify-between gap-2 text-neutral-500 ${isPrintClone ? 'mt-4 pt-2 text-[10px]' : 'flex-wrap mt-8 pt-4 text-[11px]'}`}>
         <span>
           Reactive Training Club · {client.objective}
         </span>
@@ -839,7 +848,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 print:space-y-0">
       {/* Stacked Toolbar: PREPARACIÓN PARA EL MOVIMIENTO above, Día A / B / C below */}
       <div className="no-print bg-white border border-neutral-200 p-3.5 sm:p-4 space-y-3">
         {/* Top Row: PREPARACIÓN PARA EL MOVIMIENTO tab */}
@@ -961,22 +970,23 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
         )}
       </div>
 
-      {/* Dedicated Print-Only Output (includes Carátula + Prep. on Page 1 for Semana completa) */}
-      <div className="hidden print-only">
+      {/* Dedicated Print Output (off-screen on screen so PrintFitPage always measures true heights) */}
+      <div className="print-staging">
         {(printScope === 'all' || isCoverActive) && (
-          <div className={printScope === 'all' ? 'print-day-break' : ''}>
+          <PrintFitPage mode="print">
             <PlanCoverSheet
               client={client}
               cover={cover}
               routines={routines}
               sessionChecks={sessionChecks}
               isPrintClone
+              showCoverTable
             />
-          </div>
+          </PrintFitPage>
         )}
         {(printScope === 'all' ? routines : isCoverActive ? [] : activeDay ? [activeDay] : []).map(
           (day) => (
-            <div key={day.id} className="print-day-break">
+            <PrintFitPage key={day.id} mode="print">
               <DaySheetContent
                 client={client}
                 day={day}
@@ -987,7 +997,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                 savingKey={null}
                 lastSavedKey={null}
               />
-            </div>
+            </PrintFitPage>
           ),
         )}
       </div>
@@ -1013,7 +1023,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                 </h3>
                 <span className="text-[11px] font-mono text-neutral-400">
                   {(printScope === 'all' ? routines.length + 1 : 1)}{' '}
-                  {(printScope === 'all' ? routines.length + 1 : 1) === 1 ? 'página' : 'páginas'}
+                  {(printScope === 'all' ? routines.length + 1 : 1) === 1 ? 'carilla A4' : 'carillas A4'} · 1 hoja por sección
                 </span>
               </div>
 
@@ -1083,11 +1093,11 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                     {includeCover && (() => {
                       pageNum += 1;
                       return (
-                        <div className="max-w-[820px] mx-auto space-y-1.5">
+                        <div className="max-w-[773px] mx-auto space-y-1.5">
                           <p className="text-[11px] font-mono text-neutral-600 text-right">
-                            Página {pageNum} de {totalPages} · Carátula y Preparación
+                            Carilla {pageNum} de {totalPages} · Carátula y Entrada en calor
                           </p>
-                          <div className="bg-white border border-neutral-300 shadow-lg p-5 sm:p-8">
+                          <PrintFitPage mode="preview">
                             <PlanCoverSheet
                               client={client}
                               cover={cover}
@@ -1096,7 +1106,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                               isPrintClone
                               showCoverTable
                             />
-                          </div>
+                          </PrintFitPage>
                         </div>
                       );
                     })()}
@@ -1104,11 +1114,11 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                     {previewDays.map((day) => {
                       pageNum += 1;
                       return (
-                        <div key={`prev-${day.id}`} className="max-w-[820px] mx-auto space-y-1.5">
+                        <div key={`prev-${day.id}`} className="max-w-[773px] mx-auto space-y-1.5">
                           <p className="text-[11px] font-mono text-neutral-600 text-right">
-                            Página {pageNum} de {totalPages} · {day.title}
+                            Carilla {pageNum} de {totalPages} · {day.title}
                           </p>
-                          <div className="bg-white border border-neutral-300 shadow-lg p-5 sm:p-8">
+                          <PrintFitPage mode="preview">
                             <DaySheetContent
                               client={client}
                               day={day}
@@ -1119,7 +1129,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                               savingKey={null}
                               lastSavedKey={null}
                             />
-                          </div>
+                          </PrintFitPage>
                         </div>
                       );
                     })}
