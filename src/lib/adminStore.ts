@@ -435,6 +435,50 @@ export function saveClientAvatar(dni: string, dataUrl: string | null): void {
   }
 }
 
+export async function fetchClientAvatarFromDb(dni: string): Promise<string | null> {
+  const clean = dni.replace(/\D/g, '');
+  const local = loadClientAvatar(clean);
+  if (clean.length < 6) return local;
+  try {
+    const res = await fetch(`/api/avatars/${encodeURIComponent(clean)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) return local;
+    const data = (await res.json()) as { avatarBase64?: string | null };
+    if (typeof data.avatarBase64 === 'string' && data.avatarBase64.startsWith('data:image/')) {
+      saveClientAvatar(clean, data.avatarBase64);
+      return data.avatarBase64;
+    }
+    if (data.avatarBase64 === null) {
+      saveClientAvatar(clean, null);
+      return null;
+    }
+    return local;
+  } catch {
+    return local;
+  }
+}
+
+export async function saveClientAvatarToDb(
+  dni: string,
+  dataUrl: string | null,
+): Promise<void> {
+  const clean = dni.replace(/\D/g, '');
+  saveClientAvatar(clean, dataUrl);
+  if (clean.length < 6) return;
+  try {
+    await fetch(`/api/avatars/${encodeURIComponent(clean)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatarBase64: dataUrl }),
+    });
+  } catch {
+    // Local cache remains intact when running outside Cloudflare Worker
+  }
+}
+
 // ---------- Plan Cover Sheet (Carátula + Preparación para el movimiento) ----------
 
 const COVERS_KEY = 'rtc_plan_covers_v1';

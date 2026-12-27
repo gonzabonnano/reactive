@@ -21,9 +21,10 @@ import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
 import {
   clearSessionCoach,
+  fetchClientAvatarFromDb,
   getSessionCoach,
   loadClientAvatar,
-  saveClientAvatar,
+  saveClientAvatarToDb,
 } from './lib/adminStore';
 import { testConnection } from './lib/firebase';
 import {
@@ -179,6 +180,9 @@ function AppContent() {
       setWeightLogs(bundle.weightLogs);
       setSourceMode(bundle.mode);
       setAvatarUrl(loadClientAvatar(bundle.client.dni));
+      void fetchClientAvatarFromDb(bundle.client.dni).then((dbAvatar) => {
+        setAvatarUrl((curr) => (dbAvatar !== undefined ? dbAvatar : curr));
+      });
       if (!stayOnHome && !preserveTab) {
         setViewMode('portal');
       }
@@ -553,8 +557,8 @@ function AppContent() {
           currentAvatar={avatarUrl}
           fullName={client.fullName}
           onSave={(url) => {
-            saveClientAvatar(client.dni, url);
             setAvatarUrl(url);
+            void saveClientAvatarToDb(client.dni, url);
           }}
           onClose={() => setShowAvatarModal(false)}
         />

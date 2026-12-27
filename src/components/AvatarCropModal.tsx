@@ -9,6 +9,49 @@ interface AvatarCropModalProps {
 }
 
 const CROP_SIZE = 240;
+const MAX_AVATAR_PX = 250;
+const AVATAR_QUALITY = 0.7;
+
+function compressCanvasToBase64(canvas: HTMLCanvasElement): string {
+  const webp = canvas.toDataURL('image/webp', AVATAR_QUALITY);
+  if (webp.startsWith('data:image/webp;base64,')) {
+    return webp;
+  }
+  return canvas.toDataURL('image/jpeg', AVATAR_QUALITY);
+}
+
+function resizeImageFileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = Math.max(img.naturalWidth, img.naturalHeight) || 1;
+        const scale = Math.min(1, MAX_AVATAR_PX / maxSide);
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('No se pudo procesar la imagen.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        resolve(compressCanvasToBase64(canvas));
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('No se pudo leer la imagen seleccionada.'));
+    };
+    img.src = objectUrl;
+  });
+}
 
 export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
   currentAvatar,
@@ -46,16 +89,21 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageSrc(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedBase64 = await resizeImageFileToBase64(file);
+      setImageSrc(compressedBase64);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setImageSrc(reader.result);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -95,23 +143,23 @@ export const AvatarCropModal: React.FC<AvatarCropModalProps> = ({
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = MAX_AVATAR_PX;
+    canvas.height = MAX_AVATAR_PX;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const factor = 256 / CROP_SIZE;
+    const factor = MAX_AVATAR_PX / CROP_SIZE;
     const scale = getBaseScale(imgEl) * zoom * factor;
     const drawW = imgEl.naturalWidth * scale;
     const drawH = imgEl.naturalHeight * scale;
-    const drawX = (256 - drawW) / 2 + offset.x * factor;
-    const drawY = (256 - drawH) / 2 + offset.y * factor;
+    const drawX = (MAX_AVATAR_PX - drawW) / 2 + offset.x * factor;
+    const drawY = (MAX_AVATAR_PX - drawH) / 2 + offset.y * factor;
 
     ctx.fillStyle = '#0A0A0C';
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, MAX_AVATAR_PX, MAX_AVATAR_PX);
     ctx.drawImage(imgEl, drawX, drawY, drawW, drawH);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const dataUrl = compressCanvasToBase64(canvas);
     onSave(dataUrl);
     onClose();
   };
