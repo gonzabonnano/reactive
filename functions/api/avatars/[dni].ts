@@ -6,15 +6,11 @@ import {
   jsonResponse,
 } from '../../utils/cf';
 
-const MAX_AVATAR_BYTES = 512 * 1024;
-const ALLOWED_MIME_TYPES = new Set(['image/webp', 'image/jpeg', 'image/png']);
-
-function avatarObjectKey(dni: string): string {
-  return `avatars/${dni}`;
-}
+const MAX_DATA_URL_LENGTH = 250_000;
+const BASE64_IMAGE_REGEX = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/;
 
 function decodeBase64DataUrl(dataUrl: string): { bytes: Uint8Array; contentType: string } | null {
-  const match = dataUrl.match(/^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/);
+  const match = dataUrl.match(BASE64_IMAGE_REGEX);
   if (!match) return null;
   const contentType = match[1];
   const base64 = match[2];
@@ -26,40 +22,62 @@ function decodeBase64DataUrl(dataUrl: string): { bytes: Uint8Array; contentType:
   return { bytes, contentType };
 }
 
-export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) => {
-  if (!env.BUCKET) return jsonResponse({ error: 'Binding BUCKET (R2) no configurado.' }, 500);
+function encodeBytesToDataUrl(bytes: Uint8Array, contentType: string): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:${contentType};base64,${btoa(binary)}`;
+}
+
+export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ request, params, env }) => {
+  if (!env.DB) return jsonResponse({ error: 'Binding DB no configurado.' }, 500);
   const dni = cleanDni(decodeURIComponent(String(params.dni || '')));
   if (dni.length < 6) return jsonResponse({ error: 'DNI inválido.' }, 400);
 
   try {
-    const object = await env.BUCKET.get(avatarObjectKey(dni));
-    if (!object) {
+    await ensureSchema(env.DB);
+    const row = await env.DB.prepare('SELECT avatar_base64 FROM clients WHERE dni = ?')
+      .bind(dni)
+      .first<{ avatar_base64: string | null }>();
+
+    const dataUrl = row?.avatar_base64 || null;
+    const url = new URL(request.url);
+    const accept = request.headers.get('Accept') || '';
+    const wantsJson = url.searchParams.get('format') === 'json' || accept.includes('application/json');
+
+    if (!dataUrl) {
       return jsonResponse({ error: 'Foto de perfil no encontrada.' }, 404);
     }
 
-    const headers = new Headers();
-    object.writeHttpMetadata?.(headers);
-    if (!headers.has('Content-Type')) {
-      headers.set('Content-Type', object.httpMetadata?.contentType || 'image/webp');
-    }
-    headers.set('Cache-Control', 'public, max-age=3600');
-    if (object.httpEtag) {
-      headers.set('ETag', object.httpEtag);
+    if (wantsJson) {
+      return jsonResponse({ ok: true, dni, dataUrl });
     }
 
-    return new Response(object.body, { status: 200, headers });
+    const decoded = decodeBase64DataUrl(dataUrl);
+    if (!decoded) {
+      return jsonResponse({ error: 'Formato de imagen almacenado inválido.' }, 500);
+    }
+
+    return new Response(decoded.bytes.slice().buffer, {
+      status: 200,
+      headers: {
+        'Content-Type': decoded.contentType,
+        'Cache-Control': 'no-store',
+      },
+    });
   } catch (err) {
-    console.error('Get R2 avatar failed:', err);
-    return jsonResponse({ error: 'Error al leer foto desde R2.' }, 500);
+    console.error('Get D1 Base64 avatar failed:', err);
+    return jsonResponse({ error: 'Error al leer foto desde D1.' }, 500);
   }
 };
 
 async function handleUploadAvatar(request: Request, env: Env, dni: string): Promise<Response> {
-  if (!env.BUCKET) return jsonResponse({ error: 'Binding BUCKET (R2) no configurado.' }, 500);
+  if (!env.DB) return jsonResponse({ error: 'Binding DB no configurado.' }, 500);
+  await ensureSchema(env.DB);
 
-  let bytes: Uint8Array | null = null;
-  let contentType = 'image/webp';
-
+  let dataUrl: string | null = null;
   const reqContentType = request.headers.get('Content-Type') || '';
 
   if (reqContentType.includes('multipart/form-data')) {
@@ -68,58 +86,37 @@ async function handleUploadAvatar(request: Request, env: Env, dni: string): Prom
     if (!(file instanceof File)) {
       return jsonResponse({ error: 'Archivo de imagen faltante.' }, 400);
     }
-    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+    if (!['image/webp', 'image/jpeg', 'image/png'].includes(file.type)) {
       return jsonResponse({ error: 'Formato inválido: solo WebP, JPEG o PNG.' }, 400);
     }
-    if (file.size > MAX_AVATAR_BYTES) {
-      return jsonResponse({ error: 'La imagen supera el límite de 512 KB.' }, 400);
+    if (file.size > 180 * 1024) {
+      return jsonResponse({ error: 'La imagen supera el límite comprimido permitido.' }, 400);
     }
-    contentType = file.type;
-    bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    dataUrl = encodeBytesToDataUrl(bytes, file.type);
   } else {
     const body = (await request.json()) as { dataUrl?: unknown; avatarBase64?: unknown };
-    const raw = typeof body.dataUrl === 'string' ? body.dataUrl : body.avatarBase64;
+    const raw = body.dataUrl !== undefined ? body.dataUrl : body.avatarBase64;
     if (raw === null || raw === '') {
-      await env.BUCKET.delete(avatarObjectKey(dni));
-      if (env.DB) {
-        await ensureSchema(env.DB);
-        await env.DB.prepare('UPDATE clients SET avatar_key = NULL, updated_at = ? WHERE dni = ?')
-          .bind(new Date().toISOString(), dni)
-          .run();
-      }
-      return jsonResponse({ ok: true, dni, url: null });
+      await env.DB.prepare('UPDATE clients SET avatar_base64 = NULL, updated_at = ? WHERE dni = ?')
+        .bind(new Date().toISOString(), dni)
+        .run();
+      return jsonResponse({ ok: true, dni, dataUrl: null });
     }
     if (typeof raw !== 'string') {
-      return jsonResponse({ error: 'Imagen inválida.' }, 400);
+      return jsonResponse({ error: 'Imagen Base64 inválida.' }, 400);
     }
-    const decoded = decodeBase64DataUrl(raw);
-    if (!decoded) {
-      return jsonResponse({ error: 'Formato inválido: solo WebP, JPEG o PNG.' }, 400);
+    if (raw.length > MAX_DATA_URL_LENGTH || !BASE64_IMAGE_REGEX.test(raw)) {
+      return jsonResponse({ error: 'Formato inválido o imagen demasiado pesada.' }, 400);
     }
-    if (decoded.bytes.byteLength > MAX_AVATAR_BYTES) {
-      return jsonResponse({ error: 'La imagen supera el límite de 512 KB.' }, 400);
-    }
-    bytes = decoded.bytes;
-    contentType = decoded.contentType;
+    dataUrl = raw;
   }
 
-  const key = avatarObjectKey(dni);
-  await env.BUCKET.put(key, bytes, {
-    httpMetadata: {
-      contentType,
-      cacheControl: 'public, max-age=3600',
-    },
-  });
+  await env.DB.prepare('UPDATE clients SET avatar_base64 = ?, updated_at = ? WHERE dni = ?')
+    .bind(dataUrl, new Date().toISOString(), dni)
+    .run();
 
-  if (env.DB) {
-    await ensureSchema(env.DB);
-    await env.DB.prepare('UPDATE clients SET avatar_key = ?, updated_at = ? WHERE dni = ?')
-      .bind(key, new Date().toISOString(), dni)
-      .run();
-  }
-
-  const url = `/api/avatars/${encodeURIComponent(dni)}?v=${Date.now()}`;
-  return jsonResponse({ ok: true, dni, key, url });
+  return jsonResponse({ ok: true, dni, dataUrl });
 }
 
 export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params, env }) => {
@@ -128,29 +125,26 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
   try {
     return await handleUploadAvatar(request, env, dni);
   } catch (err) {
-    console.error('Upload R2 avatar failed:', err);
-    return jsonResponse({ error: 'Error al subir foto a R2.' }, 500);
+    console.error('Save D1 Base64 avatar failed:', err);
+    return jsonResponse({ error: 'Error al guardar foto en D1.' }, 500);
   }
 };
 
 export const onRequestPost: PagesFunction<Env, 'dni'> = onRequestPut;
 
 export const onRequestDelete: PagesFunction<Env, 'dni'> = async ({ params, env }) => {
-  if (!env.BUCKET) return jsonResponse({ error: 'Binding BUCKET (R2) no configurado.' }, 500);
+  if (!env.DB) return jsonResponse({ error: 'Binding DB no configurado.' }, 500);
   const dni = cleanDni(decodeURIComponent(String(params.dni || '')));
   if (dni.length < 6) return jsonResponse({ error: 'DNI inválido.' }, 400);
 
   try {
-    await env.BUCKET.delete(avatarObjectKey(dni));
-    if (env.DB) {
-      await ensureSchema(env.DB);
-      await env.DB.prepare('UPDATE clients SET avatar_key = NULL, updated_at = ? WHERE dni = ?')
-        .bind(new Date().toISOString(), dni)
-        .run();
-    }
-    return jsonResponse({ ok: true, dni, url: null });
+    await ensureSchema(env.DB);
+    await env.DB.prepare('UPDATE clients SET avatar_base64 = NULL, updated_at = ? WHERE dni = ?')
+      .bind(new Date().toISOString(), dni)
+      .run();
+    return jsonResponse({ ok: true, dni, dataUrl: null });
   } catch (err) {
-    console.error('Delete R2 avatar failed:', err);
-    return jsonResponse({ error: 'Error al eliminar foto en R2.' }, 500);
+    console.error('Delete D1 avatar failed:', err);
+    return jsonResponse({ error: 'Error al eliminar foto en D1.' }, 500);
   }
 };

@@ -21,10 +21,10 @@ import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
 import {
   clearSessionCoach,
-  fetchClientAvatarFromR2,
+  fetchClientAvatarFromD1,
   getSessionCoach,
   loadClientAvatar,
-  saveClientAvatarToR2,
+  saveClientAvatarToD1,
 } from './lib/adminStore';
 import {
   checkCloudConnection,
@@ -179,9 +179,11 @@ function AppContent() {
       setRoutines(bundle.routines);
       setWeightLogs(bundle.weightLogs);
       setSourceMode(bundle.mode);
-      setAvatarUrl(loadClientAvatar(bundle.client.dni));
-      void fetchClientAvatarFromR2(bundle.client.dni).then((r2Avatar) => {
-        setAvatarUrl((curr) => (r2Avatar !== undefined ? r2Avatar : curr));
+      setAvatarUrl(bundle.client.avatarUrl || loadClientAvatar(bundle.client.dni));
+      void fetchClientAvatarFromD1(bundle.client.dni).then((d1Avatar) => {
+        if (d1Avatar !== undefined) {
+          setAvatarUrl(d1Avatar);
+        }
       });
       if (!stayOnHome && !preserveTab) {
         setViewMode('portal');
@@ -558,7 +560,7 @@ function AppContent() {
           fullName={client.fullName}
           onSave={(url) => {
             setAvatarUrl(url);
-            void saveClientAvatarToR2(client.dni, url).then((finalUrl) => {
+            void saveClientAvatarToD1(client.dni, url).then((finalUrl) => {
               setAvatarUrl(finalUrl);
             });
           }}

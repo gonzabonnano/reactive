@@ -164,9 +164,6 @@ export const onRequestDelete: PagesFunction<Env, 'dni'> = async ({ params, env }
   try {
     await ensureSchema(env.DB);
     await env.DB.prepare('DELETE FROM clients WHERE dni = ?').bind(dni).run();
-    if (env.BUCKET) {
-      await env.BUCKET.delete(`avatars/${dni}`).catch(() => undefined);
-    }
     return jsonResponse({ ok: true, dni });
   } catch (err) {
     console.error('Delete client failed:', err);

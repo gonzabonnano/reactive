@@ -75,6 +75,7 @@ export interface ClientProfile {
   dueDay: number;
   nextDueDate: string; // YYYY-MM-DD
   paymentStatus: PaymentStatus;
+  avatarUrl?: string | null;
   updatedAt?: string;
 }
 

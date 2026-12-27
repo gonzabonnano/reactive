@@ -12,14 +12,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "reactive-db",
-      "database_id": "REEMPLAZAR_CON_TU_DATABASE_ID"
-    }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "BUCKET",
-      "bucket_name": "reactive-avatars"
+      "database_name": "base_datos_reactive",
+      "database_id": "6fb33b67-2704-4a60-ba1e-2d48478fbc74"
     }
   ]
 }

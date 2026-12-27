@@ -1,4 +1,4 @@
-// Shared Cloudflare Pages Functions helpers and types for D1 (DB) and R2 (BUCKET)
+// Shared Cloudflare Worker / Pages Functions helpers and types for D1 (DB)
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -12,37 +12,8 @@ export interface D1Database {
   batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
 }
 
-export interface R2HTTPMetadata {
-  contentType?: string;
-  cacheControl?: string;
-}
-
-export interface R2ObjectBody {
-  body: ReadableStream<Uint8Array>;
-  size: number;
-  httpMetadata?: R2HTTPMetadata;
-  writeHttpMetadata?(headers: Headers): void;
-  httpEtag?: string;
-}
-
-export interface R2PutOptions {
-  httpMetadata?: R2HTTPMetadata;
-}
-
-export interface R2Bucket {
-  get(key: string): Promise<R2ObjectBody | null>;
-  head(key: string): Promise<{ size: number; httpMetadata?: R2HTTPMetadata } | null>;
-  put(
-    key: string,
-    value: ReadableStream<Uint8Array> | ArrayBuffer | ArrayBufferView | string | Blob,
-    options?: R2PutOptions,
-  ): Promise<unknown>;
-  delete(keys: string | string[]): Promise<void>;
-}
-
 export interface Env {
   DB: D1Database;
-  BUCKET: R2Bucket;
 }
 
 export interface EventContext<
@@ -104,7 +75,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
         due_day INTEGER NOT NULL DEFAULT 10,
         next_due_date TEXT NOT NULL,
         payment_status TEXT NOT NULL DEFAULT 'al_dia',
-        avatar_key TEXT,
+        avatar_base64 TEXT,
         updated_at TEXT NOT NULL
       )
     `),
@@ -136,6 +107,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       )
     `),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_payments_dni ON payments(dni)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_payments_due_date ON payments(due_date DESC)`),
     db.prepare(`
       CREATE TABLE IF NOT EXISTS routines (
         id TEXT PRIMARY KEY,
@@ -173,6 +145,18 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     `),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_weight_logs_dni ON weight_logs(dni)`),
   ]);
+
+  // Idempotent migration if an earlier clients table was created without avatar_base64
+  try {
+    const info = await db.prepare('PRAGMA table_info(clients)').all<{ name: string }>();
+    const hasAvatarBase64 = info.results.some((col) => col.name === 'avatar_base64');
+    if (!hasAvatarBase64) {
+      await db.prepare('ALTER TABLE clients ADD COLUMN avatar_base64 TEXT').run();
+    }
+  } catch {
+    // Ignore if ALTER TABLE is not needed
+  }
+
   schemaInitialized = true;
 }
 
@@ -190,7 +174,7 @@ export interface ClientRow {
   due_day: number;
   next_due_date: string;
   payment_status: string;
-  avatar_key: string | null;
+  avatar_base64?: string | null;
   updated_at: string;
 }
 
@@ -209,7 +193,7 @@ export function mapClientRow(row: ClientRow) {
     dueDay: Number(row.due_day) || 10,
     nextDueDate: row.next_due_date,
     paymentStatus: row.payment_status || 'al_dia',
-    avatarUrl: row.avatar_key ? `/api/avatars/${encodeURIComponent(row.dni)}` : null,
+    avatarUrl: row.avatar_base64 || null,
     updatedAt: row.updated_at,
   };
 }

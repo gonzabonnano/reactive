@@ -435,21 +435,22 @@ export function saveClientAvatar(dni: string, dataUrl: string | null): void {
   }
 }
 
-async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
-  const res = await fetch(dataUrl);
-  return res.blob();
-}
-
-export async function fetchClientAvatarFromR2(dni: string): Promise<string | null> {
+export async function fetchClientAvatarFromD1(dni: string): Promise<string | null> {
   const clean = dni.replace(/\D/g, '');
   const local = loadClientAvatar(clean);
   if (clean.length < 6) return local;
   try {
-    const endpoint = `/api/avatars/${encodeURIComponent(clean)}`;
-    const res = await fetch(endpoint, { method: 'GET' });
+    const endpoint = `/api/avatars/${encodeURIComponent(clean)}?format=json`;
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
     const contentType = res.headers.get('Content-Type') || '';
-    if (res.ok && contentType.startsWith('image/')) {
-      return `${endpoint}?v=${Date.now()}`;
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { dataUrl?: string | null };
+      const remoteUrl = typeof data.dataUrl === 'string' ? data.dataUrl : null;
+      saveClientAvatar(clean, remoteUrl);
+      return remoteUrl;
     }
     if (res.status === 404 && contentType.includes('application/json')) {
       saveClientAvatar(clean, null);
@@ -461,7 +462,7 @@ export async function fetchClientAvatarFromR2(dni: string): Promise<string | nul
   }
 }
 
-export async function saveClientAvatarToR2(
+export async function saveClientAvatarToD1(
   dni: string,
   dataUrl: string | null,
 ): Promise<string | null> {
@@ -476,24 +477,21 @@ export async function saveClientAvatarToR2(
       return null;
     }
 
-    const blob = await dataUrlToBlob(dataUrl);
-    const ext = blob.type.includes('webp') ? 'webp' : 'jpg';
-    const formData = new FormData();
-    formData.append('file', blob, `${clean}.${ext}`);
-
     const res = await fetch(endpoint, {
       method: 'PUT',
-      body: formData,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl }),
     });
     const contentType = res.headers.get('Content-Type') || '';
     if (res.ok && contentType.includes('application/json')) {
-      const data = (await res.json()) as { url?: string | null };
-      if (typeof data.url === 'string') {
-        return data.url;
+      const data = (await res.json()) as { dataUrl?: string | null };
+      if (typeof data.dataUrl === 'string') {
+        saveClientAvatar(clean, data.dataUrl);
+        return data.dataUrl;
       }
     }
   } catch {
-    // Local cache remains intact when running outside Cloudflare Pages
+    // Local cache remains intact when running outside Cloudflare Workers
   }
   return dataUrl;
 }

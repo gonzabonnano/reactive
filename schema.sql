@@ -1,8 +1,3 @@
--- Esquema completo para Cloudflare D1 (binding: DB)
--- Ejecutar con:
---   npx wrangler d1 execute reactive-db --local --file=./schema.sql
---   npx wrangler d1 execute reactive-db --remote --file=./schema.sql
-
 CREATE TABLE IF NOT EXISTS clients (
   dni TEXT PRIMARY KEY,
   full_name TEXT NOT NULL,
@@ -17,7 +12,7 @@ CREATE TABLE IF NOT EXISTS clients (
   due_day INTEGER NOT NULL DEFAULT 10,
   next_due_date TEXT NOT NULL,
   payment_status TEXT NOT NULL DEFAULT 'al_dia',
-  avatar_key TEXT,
+  avatar_base64 TEXT,
   updated_at TEXT NOT NULL
 );
 

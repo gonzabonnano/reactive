@@ -10,7 +10,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
     return jsonResponse({
       ok: true,
       database: 'D1',
-      r2: Boolean(env.BUCKET),
     });
   } catch (err) {
     console.error('Health check failed:', err);
