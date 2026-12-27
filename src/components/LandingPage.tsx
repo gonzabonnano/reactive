@@ -101,12 +101,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => setIsotipoMenuOpen((v) => !v)}
               aria-label="Menú de opciones"
               aria-expanded={isotipoMenuOpen}
-              className="flex items-center justify-center w-10 h-10 bg-white/10 hover:bg-[#005cf8] border border-white/15 transition-colors rounded-sm shrink-0"
+              className="flex items-center justify-center p-1.5 bg-transparent border-0 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] transition-opacity shrink-0"
             >
               <img
                 src="/assets/brand/reactive_isotipo_white.png"
                 alt="REACTIVE"
-                className="h-5 w-auto object-contain"
+                className="h-6 w-auto object-contain"
               />
             </button>
 
@@ -235,7 +235,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* Process & Philosophy Section — Black background inspired by REACTIVE Training Club document */}
         <section id="proceso" className="bg-[#0A0A0C] text-[#F7F5F2] border-y border-white/10 py-16 lg:py-24">
-          <div className="max-w-6xl mx-auto px-5 sm:px-6 space-y-12">
+          <div className="max-w-6xl mx-auto px-5 sm:px-6">
             {/* Top Header & Philosophy Intro */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
               <div className="lg:col-span-5">
@@ -259,92 +259,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   el entrenamiento es <strong className="text-white">simple, efectivo y seguro</strong>.
                   Antes de aumentar la intensidad o la carga, construimos una base sólida.
                 </p>
-              </div>
-            </div>
-
-            {/* Middle Row: 3-Tier Performance Pyramid + Training System */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center pt-10 border-t border-white/10">
-              {/* Visual 3-Tier Pyramid Diagram */}
-              <div className="lg:col-span-7 flex flex-col items-center">
-                <div className="relative w-full max-w-lg py-6 px-3">
-                  {/* Subtle triangle backdrop */}
-                  <svg
-                    viewBox="0 0 400 220"
-                    className="absolute inset-0 w-full h-full pointer-events-none"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                  >
-                    <polygon
-                      points="200,4 396,216 4,216"
-                      fill="rgba(255,255,255,0.06)"
-                      stroke="rgba(255,255,255,0.14)"
-                      strokeWidth="1.5"
-                    />
-                  </svg>
-
-                  <div className="relative z-10 flex flex-col items-center gap-3.5">
-                    {/* Top Tier: Habilidades */}
-                    <div className="w-[54%] sm:w-[46%] bg-[#B03A2E] text-white px-3 py-3 text-center shadow-lg">
-                      <p className="font-sheet italic text-sm sm:text-base font-extrabold uppercase tracking-wider leading-tight">
-                        Habilidades
-                      </p>
-                      <p className="text-[10px] sm:text-[11px] text-white/90 mt-0.5 leading-snug">
-                        (específicas del deporte: técnica - táctica)
-                      </p>
-                    </div>
-
-                    {/* Middle Tier: Capacidades del movimiento */}
-                    <div className="w-[78%] sm:w-[72%] bg-[#3E8E41] text-white px-4 py-3 text-center shadow-lg">
-                      <p className="font-sheet italic text-sm sm:text-base font-extrabold uppercase tracking-wider leading-tight">
-                        Capacidades del movimiento
-                      </p>
-                      <p className="text-[10px] sm:text-[11px] text-white/90 mt-0.5 leading-snug">
-                        (fuerza, agilidad, potencia, resistencia, flexibilidad)
-                      </p>
-                    </div>
-
-                    {/* Base Tier: Fundamentos del movimiento */}
-                    <div className="w-full bg-[#005cf8] text-white px-4 py-3.5 text-center shadow-lg">
-                      <p className="font-sheet italic text-sm sm:text-base font-extrabold uppercase tracking-wider leading-tight">
-                        Fundamentos del movimiento
-                      </p>
-                      <p className="text-[10px] sm:text-[11px] text-white/90 mt-0.5 leading-snug">
-                        (movilidad, estabilidad, simetría, control motor)
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Sistema de Entrenamiento Summary */}
-              <div className="lg:col-span-5 space-y-4">
-                <h3 className="font-sheet italic text-2xl sm:text-3xl font-extrabold uppercase tracking-wide text-white">
-                  Sistema de entrenamiento
-                </h3>
-                <p className="text-sm text-neutral-300 leading-relaxed">
-                  Primero aprendemos a controlar el cuerpo y desarrollar patrones de movimiento
-                  eficientes; luego progresamos hacia mayores niveles de fuerza y rendimiento.
-                </p>
-                <p className="text-sm text-neutral-300 leading-relaxed">
-                  Aunque los alumnos comparten una estructura general clara y funcional, cada
-                  programa se adapta individualmente según:
-                </p>
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs sm:text-sm text-white">
-                  {[
-                    'Experiencia previa',
-                    'Nivel de fuerza actual',
-                    'Capacidad de movimiento',
-                    'Objetivos personales',
-                  ].map((item) => (
-                    <li
-                      key={item}
-                      className="flex items-center gap-2 px-3 py-2 bg-white/[0.04] border border-white/10"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#005cf8] shrink-0" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
           </div>
