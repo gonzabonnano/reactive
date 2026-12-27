@@ -62,7 +62,7 @@ export const PlatformMockupSection: React.FC = () => {
         const idx = SCREEN_ORDER.indexOf(prev);
         return SCREEN_ORDER[(idx + 1) % SCREEN_ORDER.length];
       });
-    }, 1000);
+    }, 4000);
     return () => window.clearInterval(timer);
   }, [cycleKey]);
 

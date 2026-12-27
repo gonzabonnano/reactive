@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Mail,
+  MapPin,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -206,10 +207,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 py-20 lg:py-24">
             <div className="max-w-xl">
-              <p className="text-xs sm:text-sm font-semibold tracking-wide text-neutral-200 mb-3">
-                Entrenamiento semipersonalizado · Funcional grupal
-              </p>
-
               <h1 className="font-sheet italic text-5xl sm:text-6xl lg:text-7xl font-extrabold uppercase leading-[0.94] tracking-tight text-white text-balance">
                 Fuerza consciente, proceso real y seguimiento cercano.
               </h1>
@@ -229,6 +226,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
+
+              <p className="mt-10 text-xs sm:text-sm font-medium text-neutral-200 flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-[#FF3B1F] shrink-0" />
+                <span>Dean Funes 12, Mar del Plata</span>
+              </p>
             </div>
           </div>
         </section>
