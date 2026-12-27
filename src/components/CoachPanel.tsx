@@ -50,6 +50,20 @@ import { RoutineBuilder } from './RoutineBuilder';
 
 type CoachSubTab = 'caja' | 'planificar' | 'evaluaciones' | 'coaches';
 
+const COACH_SUBTAB_KEY = 'rtc_coach_subtab_v1';
+
+function loadSavedCoachSubTab(): CoachSubTab {
+  try {
+    const val = sessionStorage.getItem(COACH_SUBTAB_KEY);
+    if (val === 'caja' || val === 'planificar' || val === 'evaluaciones' || val === 'coaches') {
+      return val;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'caja';
+}
+
 interface CoachPanelProps {
   onOpenClientByDni: (dni: string) => void;
   onClientDataChanged?: (dni: string) => void;
@@ -64,7 +78,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const [sessionReady, setSessionReady] = useState(false);
   const [activeCoach, setActiveCoach] = useState<CoachAccount | null>(null);
   const [coaches, setCoaches] = useState<CoachAccount[]>([]);
-  const [subTab, setSubTab] = useState<CoachSubTab>('caja');
+  const [subTab, setSubTab] = useState<CoachSubTab>(() => loadSavedCoachSubTab());
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(COACH_SUBTAB_KEY, subTab);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [subTab]);
 
   // Login form
   const [loginUser, setLoginUser] = useState('');

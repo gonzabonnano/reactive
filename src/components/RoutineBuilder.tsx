@@ -118,6 +118,27 @@ type PickerContext =
   | { type: 'add-prep-mobility' }
   | { type: 'add-prep-activator' };
 
+const PLANNER_TAB_KEY = 'rtc_coach_planner_tab_v1';
+const PLANNER_CLIENT_KEY = 'rtc_coach_planner_client_v1';
+
+function loadSavedPlannerTab(): PlannerTab {
+  try {
+    const val = sessionStorage.getItem(PLANNER_TAB_KEY);
+    if (val === 'alumno' || val === 'plantillas' || val === 'catalogo') return val;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'alumno';
+}
+
+function loadSavedPlannerClient(): string {
+  try {
+    return sessionStorage.getItem(PLANNER_CLIENT_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   clients,
   catalog,
@@ -128,9 +149,28 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   onAssignedFromTemplates,
   onPreviewClient,
 }) => {
-  const [plannerTab, setPlannerTab] = useState<PlannerTab>('alumno');
-  const [selectedDni, setSelectedDni] = useState(clients[0]?.dni || '');
+  const [plannerTab, setPlannerTab] = useState<PlannerTab>(() => loadSavedPlannerTab());
+  const [selectedDni, setSelectedDni] = useState<string>(
+    () => loadSavedPlannerClient() || clients[0]?.dni || '',
+  );
   const [history, setHistory] = useState<SavedPlanRecord[]>([]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(PLANNER_TAB_KEY, plannerTab);
+    } catch {
+      // Ignore
+    }
+  }, [plannerTab]);
+
+  useEffect(() => {
+    if (!selectedDni) return;
+    try {
+      sessionStorage.setItem(PLANNER_CLIENT_KEY, selectedDni);
+    } catch {
+      // Ignore
+    }
+  }, [selectedDni]);
 
   // Active editor state (null = viewing student's history)
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
@@ -758,7 +798,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
           </label>
           <select
             id="planner-client-select"
-            value={selectedDni}
+            value={selectedClientDni}
             onChange={(e) => {
               setSelectedDni(e.target.value);
               setFeedback(null);

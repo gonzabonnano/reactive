@@ -43,6 +43,114 @@ import {
 } from './types';
 
 const LAST_DNI_KEY = 'rtc_last_dni';
+const NAV_STATE_KEY = 'rtc_nav_state_v1';
+
+type ViewMode = 'home' | 'portal' | 'coach';
+
+interface PersistedNavState {
+  viewMode: ViewMode;
+  activeTab: AppTab;
+  activeDayCode: string;
+  previewingAsCoach: boolean;
+  previewDni: string | null;
+}
+
+function isValidAppTab(val: string | null | undefined): val is AppTab {
+  return val === 'rutina' || val === 'pagos' || val === 'progreso';
+}
+
+function loadInitialNavState(): PersistedNavState {
+  const defaults: PersistedNavState = {
+    viewMode: 'home',
+    activeTab: 'rutina',
+    activeDayCode: 'C',
+    previewingAsCoach: false,
+    previewDni: null,
+  };
+
+  let stored: Partial<PersistedNavState> = {};
+  try {
+    const raw = sessionStorage.getItem(NAV_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        stored = parsed as Partial<PersistedNavState>;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  let pathMode: ViewMode | null = null;
+  let urlTab: AppTab | null = null;
+  let urlDay: string | null = null;
+  let urlPreviewDni: string | null = null;
+
+  if (typeof window !== 'undefined') {
+    const path = window.location.pathname.toLowerCase();
+    if (path.startsWith('/coach')) pathMode = 'coach';
+    else if (path.startsWith('/portal')) pathMode = 'portal';
+
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab');
+    if (isValidAppTab(tabParam)) urlTab = tabParam;
+    const diaParam = params.get('dia');
+    if (diaParam) urlDay = diaParam;
+    const previewParam = params.get('preview');
+    if (previewParam) urlPreviewDni = previewParam;
+  }
+
+  const storedMode: ViewMode =
+    stored.viewMode === 'coach' || stored.viewMode === 'portal' || stored.viewMode === 'home'
+      ? stored.viewMode
+      : 'home';
+
+  const resolvedViewMode: ViewMode = pathMode ?? storedMode;
+  const resolvedTab: AppTab = urlTab ?? (isValidAppTab(stored.activeTab) ? stored.activeTab : defaults.activeTab);
+  const resolvedDay = urlDay ?? (typeof stored.activeDayCode === 'string' && stored.activeDayCode ? stored.activeDayCode : defaults.activeDayCode);
+  const resolvedPreviewDni = urlPreviewDni ?? (typeof stored.previewDni === 'string' && stored.previewDni ? stored.previewDni : null);
+  const resolvedPreviewing =
+    resolvedViewMode === 'portal' &&
+    Boolean(urlPreviewDni || (stored.previewingAsCoach && resolvedPreviewDni));
+
+  return {
+    viewMode: resolvedViewMode,
+    activeTab: resolvedTab,
+    activeDayCode: resolvedDay,
+    previewingAsCoach: resolvedPreviewing,
+    previewDni: resolvedPreviewing ? resolvedPreviewDni : null,
+  };
+}
+
+function saveNavState(state: PersistedNavState): void {
+  try {
+    sessionStorage.setItem(NAV_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (typeof window === 'undefined') return;
+  try {
+    let targetUrl = '/';
+    if (state.viewMode === 'coach') {
+      targetUrl = '/coach';
+    } else if (state.viewMode === 'portal') {
+      const params = new URLSearchParams();
+      if (state.activeTab !== 'rutina') params.set('tab', state.activeTab);
+      if (state.activeDayCode) params.set('dia', state.activeDayCode);
+      if (state.previewingAsCoach && state.previewDni) params.set('preview', state.previewDni);
+      const qs = params.toString();
+      targetUrl = qs ? `/portal?${qs}` : '/portal';
+    }
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      const hash = state.viewMode === 'home' ? window.location.hash : '';
+      window.history.replaceState(null, '', `${targetUrl}${hash}`);
+    }
+  } catch {
+    // Ignore history API restrictions
+  }
+}
 
 interface SelectedExerciseState {
   exercise: ExerciseItem;
@@ -51,20 +159,31 @@ interface SelectedExerciseState {
 }
 
 function AppContent() {
-  const [activeTab, setActiveTab] = useState<AppTab>('rutina');
+  const [initialNav] = useState<PersistedNavState>(() => loadInitialNavState());
+  const [activeTab, setActiveTab] = useState<AppTab>(initialNav.activeTab);
   const [client, setClient] = useState<ClientProfile | null>(null);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [routines, setRoutines] = useState<RoutineDay[]>([]);
   const [clientCover, setClientCover] = useState<PlanCoverSheet | null>(null);
   const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
   const [sourceMode, setSourceMode] = useState<DataSourceMode>('demo');
-  const [activeDayCode, setActiveDayCode] = useState<string>('C');
+  const [activeDayCode, setActiveDayCode] = useState<string>(initialNav.activeDayCode);
   const [printScope, setPrintScope] = useState<'day' | 'all'>('day');
 
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'home' | 'portal' | 'coach'>('home');
-  const [previewingAsCoach, setPreviewingAsCoach] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialNav.viewMode);
+  const [previewingAsCoach, setPreviewingAsCoach] = useState(initialNav.previewingAsCoach);
+  const [previewDni, setPreviewDni] = useState<string | null>(initialNav.previewDni);
+  const [restoringSession, setRestoringSession] = useState<boolean>(() => {
+    if (initialNav.viewMode !== 'portal') return false;
+    if (initialNav.previewingAsCoach && initialNav.previewDni) return true;
+    try {
+      return Boolean(localStorage.getItem(LAST_DNI_KEY));
+    } catch {
+      return false;
+    }
+  });
 
   const [selectedExercise, setSelectedExercise] = useState<SelectedExerciseState | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -74,6 +193,29 @@ function AppContent() {
   const [showPdfPreview, setShowPdfPreview] = useState(false);
   const [isotipoMenuOpen, setIsotipoMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    saveNavState({
+      viewMode,
+      activeTab,
+      activeDayCode,
+      previewingAsCoach,
+      previewDni,
+    });
+  }, [viewMode, activeTab, activeDayCode, previewingAsCoach, previewDni]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = loadInitialNavState();
+      setViewMode(next.viewMode);
+      setActiveTab(next.activeTab);
+      setActiveDayCode(next.activeDayCode);
+      setPreviewingAsCoach(next.previewingAsCoach);
+      setPreviewDni(next.previewDni);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     if (!isotipoMenuOpen) return;
@@ -100,6 +242,7 @@ function AppContent() {
     setRoutines([]);
     setClientCover(null);
     setWeightLogs([]);
+    setPreviewDni(null);
     setSelectedExercise(null);
     setAvatarUrl(null);
     setShowAvatarModal(false);
@@ -111,12 +254,14 @@ function AppContent() {
   const goToCoach = () => {
     clearStudentSession();
     setPreviewingAsCoach(false);
+    setRestoringSession(false);
     setViewMode('coach');
   };
 
   const goToStudentPortal = () => {
     clearSessionCoach();
     setPreviewingAsCoach(false);
+    setPreviewDni(null);
     setActiveTab('rutina');
     setViewMode('portal');
   };
@@ -125,17 +270,48 @@ function AppContent() {
     void checkCloudConnection();
     let cancelled = false;
     (async () => {
-      const coachSession = await getSessionCoach();
-      if (cancelled) return;
-      if (coachSession) {
-        // Keep coach and student sessions mutually exclusive on load
-        localStorage.removeItem(LAST_DNI_KEY);
-        return;
-      }
-      const savedDni = localStorage.getItem(LAST_DNI_KEY);
-      if (savedDni) {
-        // Preload saved student profile silently so clicking "Ir a mi plan de entrenamiento" opens instantly
-        handleLookupDni(savedDni, true, true);
+      try {
+        const coachSession = await getSessionCoach();
+        if (cancelled) return;
+
+        if (initialNav.viewMode === 'portal' && initialNav.previewingAsCoach && initialNav.previewDni) {
+          if (coachSession) {
+            await handleLookupDni(initialNav.previewDni, false, false, true, true);
+            return;
+          }
+          // Coach session expired; fall back to coach login
+          setPreviewingAsCoach(false);
+          setPreviewDni(null);
+          setViewMode('coach');
+          return;
+        }
+
+        if (coachSession && initialNav.viewMode === 'coach') {
+          localStorage.removeItem(LAST_DNI_KEY);
+          return;
+        }
+
+        const savedDni = localStorage.getItem(LAST_DNI_KEY);
+        if (initialNav.viewMode === 'portal') {
+          if (savedDni) {
+            await handleLookupDni(savedDni, true, false, true);
+          }
+          return;
+        }
+
+        if (coachSession) {
+          localStorage.removeItem(LAST_DNI_KEY);
+          return;
+        }
+
+        if (savedDni) {
+          // Preload saved student profile silently when user is on Home
+          await handleLookupDni(savedDni, true, true);
+        }
+      } finally {
+        if (!cancelled) {
+          setRestoringSession(false);
+        }
       }
     })();
     return () => {
@@ -170,10 +346,12 @@ function AppContent() {
         // Viewing a student ficha from the Coach Panel must not persist as a student login
         localStorage.removeItem(LAST_DNI_KEY);
         setPreviewingAsCoach(true);
+        setPreviewDni(bundle.client.dni);
       } else if (!stayOnHome && !preserveTab) {
         // Normal student login clears any lingering coach session
         clearSessionCoach();
         setPreviewingAsCoach(false);
+        setPreviewDni(null);
         localStorage.setItem(LAST_DNI_KEY, bundle.client.dni);
       }
 
@@ -189,15 +367,24 @@ function AppContent() {
           setAvatarUrl(d1Avatar);
         }
       });
-      if (!stayOnHome && !preserveTab) {
+      if (!stayOnHome && (!preserveTab || fromCoach)) {
         setViewMode('portal');
       }
 
       // Default to DÍA "C" if present (matches the reference PDF!), otherwise first available day
       const preferred =
         bundle.routines.find((d) => d.dayCode === 'C') || bundle.routines[0];
-      if (preferred && !preserveTab) {
-        setActiveDayCode(preferred.dayCode);
+      if (preferred) {
+        if (!preserveTab) {
+          setActiveDayCode(preferred.dayCode);
+        } else {
+          const isValidStoredDay =
+            activeDayCode === 'CARATULA' ||
+            bundle.routines.some((d) => d.dayCode === activeDayCode);
+          if (!isValidStoredDay) {
+            setActiveDayCode(preferred.dayCode);
+          }
+        }
       }
 
       if (!stayOnHome && !preserveTab) {
@@ -209,6 +396,7 @@ function AppContent() {
       }
     } finally {
       setLoginLoading(false);
+      setRestoringSession(false);
     }
   };
 
@@ -298,8 +486,22 @@ function AppContent() {
     );
   }
 
-  // Initial DNI entry portal
+  // Initial DNI entry portal (or restoring student session without flashing login)
   if (!client) {
+    if (restoringSession) {
+      return (
+        <div className="min-h-screen bg-[#F6F7F8] flex items-center justify-center p-6">
+          <div className="bg-white border border-neutral-200 px-8 py-6 text-center shadow-sm">
+            <img
+              src="/assets/brand/reactive_logo_dark.png"
+              alt="REACTIVE"
+              className="h-6 w-auto mx-auto mb-3 object-contain"
+            />
+            <p className="text-xs font-medium text-neutral-500">Cargando tu sesión...</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <DniLogin
         loading={loginLoading}

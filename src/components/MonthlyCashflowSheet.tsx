@@ -65,6 +65,8 @@ function cleanWhatsAppPhone(raw: string): string {
   return raw.replace(/[^\d]/g, '');
 }
 
+const CASHFLOW_MONTH_KEY = 'rtc_cashflow_month_idx_v1';
+
 export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   clients,
   onSyncClientStatus,
@@ -72,8 +74,24 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   onOpenClientByDni,
   onToggleNewClient,
 }) => {
-  const [monthIdx, setMonthIdx] = useState(0);
+  const [monthIdx, setMonthIdx] = useState<number>(() => {
+    try {
+      const idx = Number(sessionStorage.getItem(CASHFLOW_MONTH_KEY));
+      if (Number.isInteger(idx) && idx >= 0 && idx < MONTH_OPTIONS.length) return idx;
+    } catch {
+      // Ignore
+    }
+    return 0;
+  });
   const activeMonth = MONTH_OPTIONS[monthIdx];
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(CASHFLOW_MONTH_KEY, String(monthIdx));
+    } catch {
+      // Ignore
+    }
+  }, [monthIdx]);
 
   const [ledger, setLedger] = useState<MonthlyLedger>(() =>
     buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients),
