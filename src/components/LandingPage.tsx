@@ -265,7 +265,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Services Section — Inspired by nicolaprida.com & activartebcn.com */}
-        <section id="servicios" className="bg-white border-y border-[#E3DFD8] py-16 lg:py-24">
+        <section id="servicios" className="relative bg-white border-b border-[#E3DFD8] py-16 lg:py-24">
+          <div
+            aria-hidden="true"
+            className="absolute top-0 left-0 right-0 h-1 w-full bg-gradient-to-r from-[#005cf8] via-[#4E744B] to-[#C2184C]"
+          />
           <div className="max-w-6xl mx-auto px-5 sm:px-6">
             <div className="max-w-2xl mb-12">
               <p className="text-xs font-semibold text-[#6B665D] mb-2">Nuestros servicios</p>
