@@ -435,23 +435,23 @@ export function saveClientAvatar(dni: string, dataUrl: string | null): void {
   }
 }
 
-export async function fetchClientAvatarFromDb(dni: string): Promise<string | null> {
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+
+export async function fetchClientAvatarFromR2(dni: string): Promise<string | null> {
   const clean = dni.replace(/\D/g, '');
   const local = loadClientAvatar(clean);
   if (clean.length < 6) return local;
   try {
-    const res = await fetch(`/api/avatars/${encodeURIComponent(clean)}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/json')) return local;
-    const data = (await res.json()) as { avatarBase64?: string | null };
-    if (typeof data.avatarBase64 === 'string' && data.avatarBase64.startsWith('data:image/')) {
-      saveClientAvatar(clean, data.avatarBase64);
-      return data.avatarBase64;
+    const endpoint = `/api/avatars/${encodeURIComponent(clean)}`;
+    const res = await fetch(endpoint, { method: 'GET' });
+    const contentType = res.headers.get('Content-Type') || '';
+    if (res.ok && contentType.startsWith('image/')) {
+      return `${endpoint}?v=${Date.now()}`;
     }
-    if (data.avatarBase64 === null) {
+    if (res.status === 404 && contentType.includes('application/json')) {
       saveClientAvatar(clean, null);
       return null;
     }
@@ -461,22 +461,41 @@ export async function fetchClientAvatarFromDb(dni: string): Promise<string | nul
   }
 }
 
-export async function saveClientAvatarToDb(
+export async function saveClientAvatarToR2(
   dni: string,
   dataUrl: string | null,
-): Promise<void> {
+): Promise<string | null> {
   const clean = dni.replace(/\D/g, '');
   saveClientAvatar(clean, dataUrl);
-  if (clean.length < 6) return;
+  if (clean.length < 6) return dataUrl;
+
+  const endpoint = `/api/avatars/${encodeURIComponent(clean)}`;
   try {
-    await fetch(`/api/avatars/${encodeURIComponent(clean)}`, {
+    if (!dataUrl) {
+      await fetch(endpoint, { method: 'DELETE' });
+      return null;
+    }
+
+    const blob = await dataUrlToBlob(dataUrl);
+    const ext = blob.type.includes('webp') ? 'webp' : 'jpg';
+    const formData = new FormData();
+    formData.append('file', blob, `${clean}.${ext}`);
+
+    const res = await fetch(endpoint, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ avatarBase64: dataUrl }),
+      body: formData,
     });
+    const contentType = res.headers.get('Content-Type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { url?: string | null };
+      if (typeof data.url === 'string') {
+        return data.url;
+      }
+    }
   } catch {
-    // Local cache remains intact when running outside Cloudflare Worker
+    // Local cache remains intact when running outside Cloudflare Pages
   }
+  return dataUrl;
 }
 
 // ---------- Plan Cover Sheet (Carátula + Preparación para el movimiento) ----------

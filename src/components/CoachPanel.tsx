@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   ClipboardPenLine,
-  Cloud,
   CloudUpload,
   Eye,
   EyeOff,
@@ -14,12 +13,6 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   authenticateCoach,
@@ -37,12 +30,13 @@ import {
   saveLocalRoutinesForClient,
 } from '../lib/adminStore';
 import {
+  checkCloudConnection,
   listAllClients,
-  seedDemoDataToFirestore,
+  seedDemoDataToD1,
   upsertClient,
+  upsertPayment,
   upsertRoutineDay,
 } from '../lib/gymService';
-import { ADMIN_EMAIL, auth, googleProvider } from '../lib/firebase';
 import { cleanDni, getPaymentStatusLabel } from '../lib/utils';
 import {
   CatalogExercise,
@@ -81,8 +75,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  // Optional Google cloud sync session
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  // Cloudflare D1 cloud availability
+  const [cloudConnected, setCloudConnected] = useState(false);
 
   // Domain state
   const [clients, setClients] = useState<ClientProfile[]>([]);
@@ -115,33 +109,28 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [session, allCoaches] = await Promise.all([getSessionCoach(), loadCoaches()]);
+      const [session, allCoaches, d1Ready] = await Promise.all([
+        getSessionCoach(),
+        loadCoaches(),
+        checkCloudConnection(),
+      ]);
       if (!mounted) return;
       setCoaches(allCoaches);
       setActiveCoach(session);
       if (session) setNextUsername(session.username);
       setCatalog(loadExerciseCatalog());
       setFolders(loadTemplateFolders());
+      setCloudConnected(d1Ready);
       setSessionReady(true);
     })();
-    const unsub = onAuthStateChanged(auth, (current) => {
-      setCloudUser(current);
-    });
     return () => {
       mounted = false;
-      unsub();
     };
   }, []);
 
-  const isCloudAdmin = Boolean(
-    cloudUser &&
-      cloudUser.emailVerified &&
-      cloudUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase(),
-  );
-
   const refreshClients = useCallback(async () => {
     const localList = loadLocalClients();
-    if (!isCloudAdmin) {
+    if (!cloudConnected) {
       setClients(localList);
       return;
     }
@@ -160,7 +149,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isCloudAdmin]);
+  }, [cloudConnected]);
 
   useEffect(() => {
     if (sessionReady && activeCoach) {
@@ -197,40 +186,21 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     setFeedback(null);
   };
 
-  const handleCloudConnect = async () => {
-    setFeedback(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      setFeedback({
-        type: 'ok',
-        text: 'Cuenta de Google conectada para sincronizar datos en la nube.',
-      });
-    } catch (error) {
-      setFeedback({
-        type: 'err',
-        text:
-          error instanceof Error
-            ? error.message.slice(0, 140)
-            : 'No se pudo conectar con Google.',
-      });
-    }
-  };
-
   const handleSeedCloud = async () => {
-    if (!isCloudAdmin) return;
+    if (!cloudConnected) return;
     setLoading(true);
     setFeedback(null);
     try {
-      const count = await seedDemoDataToFirestore();
+      const count = await seedDemoDataToD1();
       await refreshClients();
       setFeedback({
         type: 'ok',
-        text: `Se sincronizaron ${count} registros de ejemplo en la nube.`,
+        text: `Se sincronizaron ${count} registros de ejemplo en Cloudflare D1.`,
       });
     } catch (error) {
       setFeedback({
         type: 'err',
-        text: error instanceof Error ? error.message.slice(0, 160) : 'Error al sincronizar.',
+        text: error instanceof Error ? error.message.slice(0, 160) : 'Error al sincronizar con D1.',
       });
     } finally {
       setLoading(false);
@@ -276,7 +246,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       }));
       saveLocalRoutinesForClient(dni, baseRoutines);
 
-      if (isCloudAdmin) {
+      if (cloudConnected) {
         await upsertClient(client, { phone: newPhone });
         for (const day of baseRoutines) {
           await upsertRoutineDay(dni, day);
@@ -313,9 +283,29 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     };
     saveLocalClient(updated);
     setClients((prev) => prev.map((c) => (c.dni === dni ? updated : c)));
-    if (isCloudAdmin) {
+    if (cloudConnected) {
       try {
         await upsertClient(updated);
+        const now = new Date();
+        const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const recordStatus =
+          nextStatus === 'al_dia'
+            ? 'pagado'
+            : nextStatus === 'vencido'
+            ? 'vencido'
+            : 'pendiente';
+        await upsertPayment(dni, {
+          id: `pay_${dni}_${ym}`,
+          dni,
+          period: ym,
+          amount: updated.monthlyFee,
+          currency: updated.currency,
+          dueDate: updated.nextDueDate,
+          paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
+          status: recordStatus,
+          method: nextStatus === 'al_dia' ? 'Caja REACTIVE' : '',
+          receiptNote: '',
+        });
       } catch {
         // Keep local sync intact
       }
@@ -357,7 +347,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         .map((c) => (c.dni === dni ? updated : c))
         .sort((a, b) => a.fullName.localeCompare(b.fullName)),
     );
-    if (isCloudAdmin) {
+    if (cloudConnected) {
       try {
         await upsertClient(updated, { phone: patch.phone });
       } catch {
@@ -373,7 +363,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   const handleSaveRoutineDays = async (dni: string, days: RoutineDay[]) => {
     saveLocalRoutinesForClient(dni, days);
-    if (isCloudAdmin) {
+    if (cloudConnected) {
       for (const d of days) {
         await upsertRoutineDay(dni, d);
       }
@@ -617,34 +607,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!isCloudAdmin ? (
+            {cloudConnected && (
               <button
                 type="button"
-                onClick={handleCloudConnect}
-                className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-neutral-700 hover:border-[#111315] whitespace-nowrap"
+                disabled={loading}
+                onClick={handleSeedCloud}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-[#111315] hover:border-[#111315] whitespace-nowrap"
               >
-                <Cloud className="w-3.5 h-3.5" />
-                Sincronizar nube (Google)
+                <CloudUpload className="w-3.5 h-3.5" />
+                Subir ejemplos a D1
               </button>
-            ) : (
-              <div className="inline-flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleSeedCloud}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-[#111315] hover:border-[#111315] whitespace-nowrap"
-                >
-                  <CloudUpload className="w-3.5 h-3.5" />
-                  Subir ejemplos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => signOut(auth)}
-                  className="text-xs text-neutral-500 hover:text-[#111315] whitespace-nowrap"
-                >
-                  Desconectar nube
-                </button>
-              </div>
             )}
 
             <button

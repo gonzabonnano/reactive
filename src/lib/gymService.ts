@@ -1,16 +1,4 @@
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  setDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import {
   SEED_CLIENTS,
   SEED_CONTACTS,
   SEED_PAYMENTS,
@@ -24,7 +12,6 @@ import {
   RoutineDay,
   WeightLog,
 } from '../types';
-import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   loadLocalClients,
   loadLocalPaymentsForClient,
@@ -63,6 +50,25 @@ function saveLocalLogs(dni: string, logs: WeightLog[]): void {
   }
 }
 
+function isJsonResponse(res: Response): boolean {
+  const ct = res.headers.get('Content-Type') || '';
+  return ct.includes('application/json');
+}
+
+export async function checkCloudConnection(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/health', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok || !isJsonResponse(res)) return false;
+    const body = (await res.json()) as { ok?: boolean };
+    return Boolean(body.ok);
+  } catch {
+    return false;
+  }
+}
+
 export function getDemoClientBundle(rawDni: string): LoadedClientBundle | null {
   const dni = cleanDni(rawDni);
   const allLocalClients = loadLocalClients();
@@ -90,39 +96,31 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
   if (dni.length < 6) return null;
 
   try {
-    const clientRef = doc(db, 'clients', dni);
-    const snap = await getDoc(clientRef);
+    const res = await fetch(`/api/clients/${encodeURIComponent(dni)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
 
-    if (snap.exists()) {
-      const client = snap.data() as ClientProfile;
-
-      const [paymentsSnap, routinesSnap, logsSnap] = await Promise.all([
-        getDocs(query(collection(db, 'clients', dni, 'payments'), limit(40))),
-        getDocs(query(collection(db, 'clients', dni, 'routines'), limit(14))),
-        getDocs(query(collection(db, 'clients', dni, 'weightLogs'), limit(250))),
-      ]);
-
-      const payments = paymentsSnap.docs
-        .map((d) => d.data() as PaymentRecord)
-        .sort((a, b) => b.dueDate.localeCompare(a.dueDate));
-
-      const routines = routinesSnap.docs
-        .map((d) => d.data() as RoutineDay)
-        .sort((a, b) => a.order - b.order);
-
-      const weightLogs = logsSnap.docs.map((d) => d.data() as WeightLog);
-
-      return {
-        client,
-        payments,
-        routines,
-        weightLogs,
-        mode: 'cloud',
+    if (res.ok && isJsonResponse(res)) {
+      const data = (await res.json()) as {
+        client: ClientProfile;
+        payments: PaymentRecord[];
+        routines: RoutineDay[];
+        weightLogs: WeightLog[];
       };
+
+      if (data?.client) {
+        return {
+          client: data.client,
+          payments: (data.payments || []).sort((a, b) => b.dueDate.localeCompare(a.dueDate)),
+          routines: (data.routines || []).sort((a, b) => a.order - b.order),
+          weightLogs: data.weightLogs || [],
+          mode: 'cloud',
+        };
+      }
     }
   } catch (error) {
-    // Log structured error context and gracefully fall back only for built-in demo DNIs
-    console.warn('Firestore lookup unavailable, checking local demo profiles.', error);
+    console.warn('D1 lookup unavailable, checking local demo profiles.', error);
   }
 
   return getDemoClientBundle(dni);
@@ -165,13 +163,13 @@ export async function saveWeightLog(
   })();
 
   if (mode === 'cloud') {
-    const path = `clients/${cleanId}/weightLogs/${payload.id}`;
-    try {
-      await setDoc(doc(db, 'clients', cleanId, 'weightLogs', payload.id), payload, {
-        merge: true,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+    const res = await fetch(`/api/clients/${encodeURIComponent(cleanId)}/weight-logs`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error('No se pudo guardar el peso en Cloudflare D1.');
     }
   } else {
     saveLocalLogs(cleanId, nextLogs);
@@ -181,25 +179,26 @@ export async function saveWeightLog(
 }
 
 export async function listAllClients(): Promise<ClientProfile[]> {
-  const path = 'clients';
-  try {
-    const q = query(collection(db, path), orderBy('fullName'), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as ClientProfile);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  const res = await fetch('/api/clients', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok || !isJsonResponse(res)) {
+    throw new Error('No se pudo listar alumnos desde D1.');
   }
+  const data = (await res.json()) as { clients?: ClientProfile[] };
+  return Array.isArray(data.clients) ? data.clients : [];
 }
 
 export async function getClientContact(rawDni: string): Promise<ClientContact | null> {
   const dni = cleanDni(rawDni);
-  const path = `clients/${dni}/private/contact`;
-  try {
-    const snap = await getDoc(doc(db, 'clients', dni, 'private', 'contact'));
-    return snap.exists() ? (snap.data() as ClientContact) : null;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/contact`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok || !isJsonResponse(res)) return null;
+  const data = (await res.json()) as { contact?: ClientContact | null };
+  return data.contact ?? null;
 }
 
 export async function upsertClient(
@@ -225,20 +224,23 @@ export async function upsertClient(
     updatedAt: nowIso,
   };
 
-  try {
-    await setDoc(doc(db, 'clients', dni), payload);
-    if (contact) {
-      const contactPayload: ClientContact = {
+  const contactPayload: ClientContact | undefined = contact
+    ? {
         dni,
         email: (contact.email || '').trim().slice(0, 160),
         phone: (contact.phone || '').trim().slice(0, 40),
         emergencyContact: (contact.emergencyContact || '').trim().slice(0, 120),
         notes: (contact.notes || '').trim().slice(0, 500),
-      };
-      await setDoc(doc(db, 'clients', dni, 'private', 'contact'), contactPayload);
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `clients/${dni}`);
+      }
+    : undefined;
+
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client: payload, contact: contactPayload }),
+  });
+  if (!res.ok) {
+    throw new Error('No se pudo guardar el alumno en Cloudflare D1.');
   }
 }
 
@@ -259,19 +261,24 @@ export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Pro
     updatedAt: new Date().toISOString(),
   };
 
-  try {
-    await setDoc(doc(db, 'clients', dni, 'payments', id), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `clients/${dni}/payments/${id}`);
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/payments`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error('No se pudo guardar el pago en Cloudflare D1.');
   }
 }
 
 export async function removePayment(dniRaw: string, paymentId: string): Promise<void> {
   const dni = cleanDni(dniRaw);
-  try {
-    await deleteDoc(doc(db, 'clients', dni, 'payments', paymentId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `clients/${dni}/payments/${paymentId}`);
+  const res = await fetch(
+    `/api/clients/${encodeURIComponent(dni)}/payments?id=${encodeURIComponent(paymentId)}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok) {
+    throw new Error('No se pudo eliminar el pago en Cloudflare D1.');
   }
 }
 
@@ -290,57 +297,42 @@ export async function upsertRoutineDay(dniRaw: string, routine: RoutineDay): Pro
     updatedAt: new Date().toISOString(),
   };
 
-  try {
-    await setDoc(doc(db, 'clients', dni, 'routines', id), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `clients/${dni}/routines/${id}`);
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/routines`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error('No se pudo guardar la rutina en Cloudflare D1.');
   }
 }
 
-export async function seedDemoDataToFirestore(): Promise<number> {
-  const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
-  let count = 0;
+export async function seedDemoDataToD1(): Promise<number> {
+  const payments: PaymentRecord[] = [];
+  const routines: RoutineDay[] = [];
+  const weightLogs: WeightLog[] = [];
 
-  for (const client of SEED_CLIENTS) {
-    batch.set(doc(db, 'clients', client.dni), { ...client, updatedAt: nowIso });
-    count += 1;
-
-    const contact = SEED_CONTACTS.find((c) => c.dni === client.dni);
-    if (contact) {
-      batch.set(doc(db, 'clients', client.dni, 'private', 'contact'), contact);
-      count += 1;
-    }
-
-    for (const payment of SEED_PAYMENTS[client.dni] || []) {
-      batch.set(doc(db, 'clients', client.dni, 'payments', payment.id), {
-        ...payment,
-        updatedAt: nowIso,
-      });
-      count += 1;
-    }
-
-    for (const routine of SEED_ROUTINES[client.dni] || []) {
-      batch.set(doc(db, 'clients', client.dni, 'routines', routine.id), {
-        ...routine,
-        updatedAt: nowIso,
-      });
-      count += 1;
-    }
-
-    for (const log of SEED_WEIGHT_LOGS[client.dni] || []) {
-      batch.set(doc(db, 'clients', client.dni, 'weightLogs', log.id), {
-        ...log,
-        updatedAt: nowIso,
-      });
-      count += 1;
-    }
+  for (const c of SEED_CLIENTS) {
+    payments.push(...(SEED_PAYMENTS[c.dni] || []));
+    routines.push(...(SEED_ROUTINES[c.dni] || []));
+    weightLogs.push(...(SEED_WEIGHT_LOGS[c.dni] || []));
   }
 
-  try {
-    await batch.commit();
-    return count;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'clients (seed batch)');
+  const res = await fetch('/api/seed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      clients: SEED_CLIENTS,
+      contacts: SEED_CONTACTS,
+      payments,
+      routines,
+      weightLogs,
+    }),
+  });
+
+  if (!res.ok || !isJsonResponse(res)) {
+    throw new Error('No se pudieron subir los datos de ejemplo a Cloudflare D1.');
   }
+  const data = (await res.json()) as { count?: number };
+  return Number(data.count) || 0;
 }

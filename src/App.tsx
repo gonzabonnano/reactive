@@ -21,13 +21,13 @@ import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
 import {
   clearSessionCoach,
-  fetchClientAvatarFromDb,
+  fetchClientAvatarFromR2,
   getSessionCoach,
   loadClientAvatar,
-  saveClientAvatarToDb,
+  saveClientAvatarToR2,
 } from './lib/adminStore';
-import { testConnection } from './lib/firebase';
 import {
+  checkCloudConnection,
   DataSourceMode,
   lookupClientByDni,
   saveWeightLog,
@@ -119,7 +119,7 @@ function AppContent() {
   };
 
   useEffect(() => {
-    testConnection();
+    void checkCloudConnection();
     let cancelled = false;
     (async () => {
       const coachSession = await getSessionCoach();
@@ -180,8 +180,8 @@ function AppContent() {
       setWeightLogs(bundle.weightLogs);
       setSourceMode(bundle.mode);
       setAvatarUrl(loadClientAvatar(bundle.client.dni));
-      void fetchClientAvatarFromDb(bundle.client.dni).then((dbAvatar) => {
-        setAvatarUrl((curr) => (dbAvatar !== undefined ? dbAvatar : curr));
+      void fetchClientAvatarFromR2(bundle.client.dni).then((r2Avatar) => {
+        setAvatarUrl((curr) => (r2Avatar !== undefined ? r2Avatar : curr));
       });
       if (!stayOnHome && !preserveTab) {
         setViewMode('portal');
@@ -558,7 +558,9 @@ function AppContent() {
           fullName={client.fullName}
           onSave={(url) => {
             setAvatarUrl(url);
-            void saveClientAvatarToDb(client.dni, url);
+            void saveClientAvatarToR2(client.dni, url).then((finalUrl) => {
+              setAvatarUrl(finalUrl);
+            });
           }}
           onClose={() => setShowAvatarModal(false)}
         />
