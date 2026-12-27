@@ -10,18 +10,13 @@ import {
   ClientProfile,
   MonthlyLedger,
   PaymentRecord,
+  PaymentStatus,
   PlanCoverSheet,
   RoutineDay,
   SavedPlanRecord,
   WeightLog,
 } from '../types';
-import {
-  loadLocalClients,
-  loadLocalPaymentsForClient,
-  loadLocalRoutinesForClient,
-  replaceLocalPlanHistoryForClient,
-  savePlanCover,
-} from './adminStore';
+import { loadLocalClients } from './adminStore';
 import { cleanDni } from './utils';
 
 export type DataSourceMode = 'cloud' | 'demo';
@@ -76,7 +71,11 @@ export async function checkCloudConnection(): Promise<boolean> {
   try {
     const res = await fetch('/api/health', {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
     });
     if (!res.ok || !isJsonResponse(res)) return false;
     const body = (await res.json()) as { ok?: boolean };
@@ -94,15 +93,10 @@ export function getDemoClientBundle(rawDni: string): LoadedClientBundle | null {
     SEED_CLIENTS.find((c) => c.dni === dni);
   if (!client) return null;
   const savedLocal = loadLocalLogs(dni);
-  const customRoutines = loadLocalRoutinesForClient(dni);
-  const customPayments = loadLocalPaymentsForClient(dni);
   return {
     client,
-    payments:
-      customPayments.length > 0 ? customPayments : [...(SEED_PAYMENTS[dni] || [])],
-    routines: customRoutines
-      ? customRoutines
-      : [...(SEED_ROUTINES[dni] || [])].sort((a, b) => a.order - b.order),
+    payments: [...(SEED_PAYMENTS[dni] || [])],
+    routines: [...(SEED_ROUTINES[dni] || [])].sort((a, b) => a.order - b.order),
     weightLogs: savedLocal ?? [...(SEED_WEIGHT_LOGS[dni] || [])],
     mode: 'demo',
   };
@@ -115,7 +109,11 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
   try {
     const res = await fetch(`/api/clients/${encodeURIComponent(dni)}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
     });
 
     if (res.ok && isJsonResponse(res)) {
@@ -129,12 +127,6 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
       };
 
       if (data?.client) {
-        if (data.cover) {
-          savePlanCover(dni, data.cover);
-        }
-        if (Array.isArray(data.plans) && data.plans.length > 0) {
-          replaceLocalPlanHistoryForClient(dni, data.plans);
-        }
         return {
           client: data.client,
           payments: (data.payments || []).sort((a, b) => b.dueDate.localeCompare(a.dueDate)),
@@ -147,7 +139,7 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
       }
     }
   } catch (error) {
-    console.warn('D1 lookup unavailable, checking local demo profiles.', error);
+    console.warn('D1 lookup unavailable, checking seed profiles.', error);
   }
 
   return getDemoClientBundle(dni);
@@ -192,7 +184,11 @@ export async function saveWeightLog(
   if (mode === 'cloud') {
     const res = await fetch(`/api/clients/${encodeURIComponent(cleanId)}/weight-logs`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      },
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
@@ -208,7 +204,11 @@ export async function saveWeightLog(
 export async function listAllClients(): Promise<ClientProfile[]> {
   const res = await fetch('/api/clients', {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Cache-Control': 'no-store',
+    },
   });
   if (!res.ok || !isJsonResponse(res)) {
     throw new Error('No se pudo listar alumnos desde D1.');
@@ -221,7 +221,11 @@ export async function getClientContact(rawDni: string): Promise<ClientContact | 
   const dni = cleanDni(rawDni);
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/contact`, {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Cache-Control': 'no-store',
+    },
   });
   if (!res.ok || !isJsonResponse(res)) return null;
   const data = (await res.json()) as { contact?: ClientContact | null };
@@ -263,7 +267,11 @@ export async function upsertClient(
 
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({ client: payload, contact: contactPayload }),
   });
   if (!isJsonResponse(res)) return false;
@@ -273,10 +281,38 @@ export async function upsertClient(
   return true;
 }
 
-export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Promise<boolean> {
+export async function fetchPaymentsFromD1(dniRaw?: string): Promise<PaymentRecord[]> {
+  const endpoint = dniRaw
+    ? `/api/pagos?dni=${encodeURIComponent(cleanDni(dniRaw))}`
+    : '/api/pagos';
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      Accept: 'application/json',
+      'Cache-Control': 'no-store',
+    },
+  });
+  if (!res.ok || !isJsonResponse(res)) {
+    throw new Error('No se pudieron consultar los pagos en Cloudflare D1.');
+  }
+  const data = (await res.json()) as { pagos?: PaymentRecord[]; payments?: PaymentRecord[] };
+  return Array.isArray(data.pagos)
+    ? data.pagos
+    : Array.isArray(data.payments)
+    ? data.payments
+    : [];
+}
+
+export async function upsertPayment(
+  dniRaw: string,
+  payment: PaymentRecord,
+  clientPaymentStatus?: PaymentStatus,
+  methodType: 'POST' | 'PUT' = 'PUT',
+): Promise<boolean> {
   const dni = cleanDni(dniRaw);
   const id = payment.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-  const payload: PaymentRecord = {
+  const payload = {
     id,
     dni,
     period: payment.period.trim().slice(0, 40),
@@ -287,12 +323,17 @@ export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Pro
     status: payment.status,
     method: (payment.method || '').slice(0, 40),
     receiptNote: (payment.receiptNote || '').slice(0, 200),
+    clientPaymentStatus,
     updatedAt: new Date().toISOString(),
   };
 
-  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/payments`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+  const res = await fetch('/api/pagos', {
+    method: methodType,
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify(payload),
   });
   if (!isJsonResponse(res)) return false;
@@ -305,8 +346,15 @@ export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Pro
 export async function removePayment(dniRaw: string, paymentId: string): Promise<void> {
   const dni = cleanDni(dniRaw);
   const res = await fetch(
-    `/api/clients/${encodeURIComponent(dni)}/payments?id=${encodeURIComponent(paymentId)}`,
-    { method: 'DELETE' },
+    `/api/pagos?dni=${encodeURIComponent(dni)}&id=${encodeURIComponent(paymentId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    },
   );
   if (isJsonResponse(res) && !res.ok) {
     throw new Error(await readErrorMessage(res, 'No se pudo eliminar el pago en Cloudflare D1.'));
@@ -337,7 +385,11 @@ export async function saveClientRoutineDaysToD1(
 
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/routines`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({ days: sanitizedDays, client: clientHint }),
   });
   if (!isJsonResponse(res)) return false;
@@ -365,7 +417,11 @@ export async function upsertRoutineDay(dniRaw: string, routine: RoutineDay): Pro
 
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/routines`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify(payload),
   });
   if (isJsonResponse(res) && !res.ok) {
@@ -379,15 +435,15 @@ export async function fetchClientPlansFromD1(rawDni: string): Promise<SavedPlanR
   try {
     const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
     });
     if (!res.ok || !isJsonResponse(res)) return null;
     const data = (await res.json()) as { plans?: SavedPlanRecord[] };
-    if (!Array.isArray(data.plans)) return null;
-    if (data.plans.length > 0) {
-      replaceLocalPlanHistoryForClient(dni, data.plans);
-    }
-    return data.plans;
+    return Array.isArray(data.plans) ? data.plans : null;
   } catch {
     return null;
   }
@@ -402,7 +458,11 @@ export async function saveClientPlanToD1(
   const dni = cleanDni(rawDni);
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({ plan, makeActive, client: clientHint }),
   });
   if (!isJsonResponse(res)) return null;
@@ -410,11 +470,7 @@ export async function saveClientPlanToD1(
     throw new Error(await readErrorMessage(res, 'No se pudo guardar la planificación en D1.'));
   }
   const data = (await res.json()) as { plans?: SavedPlanRecord[] };
-  if (Array.isArray(data.plans)) {
-    replaceLocalPlanHistoryForClient(dni, data.plans);
-    return data.plans;
-  }
-  return null;
+  return Array.isArray(data.plans) ? data.plans : null;
 }
 
 export async function activateClientPlanInD1(
@@ -424,7 +480,11 @@ export async function activateClientPlanInD1(
   const dni = cleanDni(rawDni);
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({ activatePlanId: planId }),
   });
   if (!isJsonResponse(res)) return null;
@@ -432,11 +492,7 @@ export async function activateClientPlanInD1(
     throw new Error(await readErrorMessage(res, 'No se pudo activar la planificación en D1.'));
   }
   const data = (await res.json()) as { plans?: SavedPlanRecord[] };
-  if (Array.isArray(data.plans)) {
-    replaceLocalPlanHistoryForClient(dni, data.plans);
-    return data.plans;
-  }
-  return null;
+  return Array.isArray(data.plans) ? data.plans : null;
 }
 
 export async function deleteClientPlanInD1(
@@ -446,27 +502,34 @@ export async function deleteClientPlanInD1(
   const dni = cleanDni(rawDni);
   const res = await fetch(
     `/api/clients/${encodeURIComponent(dni)}/plans?id=${encodeURIComponent(planId)}`,
-    { method: 'DELETE' },
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    },
   );
   if (!isJsonResponse(res)) return null;
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, 'No se pudo eliminar la planificación en D1.'));
   }
   const data = (await res.json()) as { plans?: SavedPlanRecord[] };
-  if (Array.isArray(data.plans)) {
-    replaceLocalPlanHistoryForClient(dni, data.plans);
-    return data.plans;
-  }
-  return null;
+  return Array.isArray(data.plans) ? data.plans : null;
 }
 
 export async function fetchMonthlyLedgerFromD1(
   monthKey: string,
 ): Promise<MonthlyLedger | null> {
   try {
-    const res = await fetch(`/api/ledger/${encodeURIComponent(monthKey)}`, {
+    const res = await fetch(`/api/pagos?monthKey=${encodeURIComponent(monthKey)}`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
     });
     if (!res.ok || !isJsonResponse(res)) return null;
     const data = (await res.json()) as { ledger?: MonthlyLedger | null };
@@ -476,11 +539,19 @@ export async function fetchMonthlyLedgerFromD1(
   }
 }
 
-export async function saveMonthlyLedgerToD1(ledger: MonthlyLedger): Promise<boolean> {
-  const res = await fetch(`/api/ledger/${encodeURIComponent(ledger.monthKey)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+export async function saveMonthlyLedgerToD1(
+  ledger: MonthlyLedger,
+  methodType: 'POST' | 'PUT' = 'PUT',
+): Promise<boolean> {
+  const res = await fetch('/api/pagos', {
+    method: methodType,
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({
+      monthKey: ledger.monthKey,
       monthLabel: ledger.monthLabel,
       entries: ledger.entries,
       expenses: ledger.expenses,
@@ -491,6 +562,29 @@ export async function saveMonthlyLedgerToD1(ledger: MonthlyLedger): Promise<bool
     throw new Error(await readErrorMessage(res, 'No se pudo guardar la caja mensual en D1.'));
   }
   return true;
+}
+
+export async function deleteMonthlyExpenseFromD1(
+  monthKey: string,
+  expenseId: string,
+): Promise<MonthlyLedger | null> {
+  const res = await fetch(
+    `/api/pagos?monthKey=${encodeURIComponent(monthKey)}&expenseId=${encodeURIComponent(expenseId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
+  if (!isJsonResponse(res)) return null;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo eliminar el gasto en D1.'));
+  }
+  const data = (await res.json()) as { ledger?: MonthlyLedger | null };
+  return data.ledger ?? null;
 }
 
 export async function seedDemoDataToD1(): Promise<number> {
@@ -506,7 +600,11 @@ export async function seedDemoDataToD1(): Promise<number> {
 
   const res = await fetch('/api/seed', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    },
     body: JSON.stringify({
       clients: SEED_CLIENTS,
       contacts: SEED_CONTACTS,

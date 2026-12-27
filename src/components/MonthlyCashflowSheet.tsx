@@ -13,12 +13,12 @@ import {
   X,
 } from 'lucide-react';
 import {
-  loadMonthlyLedger,
+  buildInitialMonthlyLedger,
   mapCashflowStatusToPaymentStatus,
   saveClientPhone,
-  saveMonthlyLedger,
 } from '../lib/adminStore';
 import {
+  deleteMonthlyExpenseFromD1,
   fetchMonthlyLedgerFromD1,
   saveMonthlyLedgerToD1,
 } from '../lib/gymService';
@@ -76,7 +76,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const activeMonth = MONTH_OPTIONS[monthIdx];
 
   const [ledger, setLedger] = useState<MonthlyLedger>(() =>
-    loadMonthlyLedger(activeMonth.key, activeMonth.label, clients),
+    buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients),
   );
   const saveTimerRef = React.useRef<number | null>(null);
   const paymentTimerRef = React.useRef<Record<string, number>>({});
@@ -96,7 +96,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
 
   // Merge roster changes without wiping already loaded entries
   useEffect(() => {
-    const base = loadMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+    const base = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
     setLedger((prev) => {
       if (prev.monthKey !== activeMonth.key) return base;
       const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...base.entries };
@@ -117,15 +117,21 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     });
   }, [activeMonth.key, activeMonth.label, clients]);
 
-  // Fetch authoritative monthly ledger from Cloudflare D1 when switching month
+  // Fetch authoritative monthly ledger from Cloudflare D1 (/api/pagos) when switching month
   useEffect(() => {
     let cancelled = false;
+    const base = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+    setLedger(base);
     void fetchMonthlyLedgerFromD1(activeMonth.key).then((remote) => {
-      if (cancelled || !remote) return;
-      const base = loadMonthlyLedger(activeMonth.key, activeMonth.label, clients);
-      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...base.entries };
+      if (cancelled) return;
+      const currentBase = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+      if (!remote) {
+        setLedger(currentBase);
+        return;
+      }
+      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...currentBase.entries };
       for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
-        const clientMeta = base.entries[dni];
+        const clientMeta = currentBase.entries[dni];
         mergedEntries[dni] = {
           ...(clientMeta || remoteEntry),
           ...remoteEntry,
@@ -137,11 +143,10 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         monthKey: activeMonth.key,
         monthLabel: activeMonth.label,
         entries: mergedEntries,
-        expenses: Array.isArray(remote.expenses) ? remote.expenses : base.expenses,
+        expenses: Array.isArray(remote.expenses) ? remote.expenses : currentBase.expenses,
         updatedAt: remote.updatedAt,
       };
       setLedger(next);
-      saveMonthlyLedger(next);
     });
     return () => {
       cancelled = true;
@@ -149,24 +154,31 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeMonth.key, activeMonth.label]);
 
-  const flushLedgerToD1 = (next: MonthlyLedger, immediate = false) => {
+  const flushLedgerToD1 = (
+    next: MonthlyLedger,
+    immediate = false,
+    methodType: 'POST' | 'PUT' = 'PUT',
+  ) => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     if (immediate) {
-      void saveMonthlyLedgerToD1(next).catch(() => undefined);
+      void saveMonthlyLedgerToD1(next, methodType).catch(() => undefined);
     } else {
       saveTimerRef.current = window.setTimeout(() => {
-        void saveMonthlyLedgerToD1(next).catch(() => undefined);
+        void saveMonthlyLedgerToD1(next, methodType).catch(() => undefined);
       }, 300);
     }
   };
 
-  const persist = (next: MonthlyLedger, immediate = false) => {
+  const persist = (
+    next: MonthlyLedger,
+    immediate = false,
+    methodType: 'POST' | 'PUT' = 'PUT',
+  ) => {
     setLedger(next);
-    saveMonthlyLedger(next);
-    flushLedgerToD1(next, immediate);
+    flushLedgerToD1(next, immediate, methodType);
   };
 
   const updateEntry = (
@@ -290,16 +302,18 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         },
       ],
     };
-    persist(next);
+    persist(next, true, 'POST');
     setNewExpConcept('');
     setNewExpAmount('');
   };
 
   const handleRemoveExpense = (id: string) => {
-    persist({
+    const next: MonthlyLedger = {
       ...ledger,
       expenses: ledger.expenses.filter((e) => e.id !== id),
-    });
+    };
+    setLedger(next);
+    void deleteMonthlyExpenseFromD1(activeMonth.key, id).catch(() => undefined);
   };
 
   const handleSendWhatsApp = (entry: MonthlyLedgerEntry) => {

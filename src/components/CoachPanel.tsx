@@ -26,8 +26,6 @@ import {
   saveClientPhone,
   saveCoaches,
   saveExerciseCatalog,
-  saveLocalClient,
-  saveLocalRoutinesForClient,
 } from '../lib/adminStore';
 import {
   checkCloudConnection,
@@ -129,27 +127,17 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   }, []);
 
   const refreshClients = useCallback(async () => {
-    const localList = loadLocalClients();
-    if (!cloudConnected) {
-      setClients(localList);
-      return;
-    }
-
     setLoading(true);
     try {
       const cloudList = await listAllClients();
-      const map = new Map<string, ClientProfile>();
-      for (const c of localList) map.set(c.dni, c);
-      for (const c of cloudList) map.set(c.dni, c);
-      setClients(
-        Array.from(map.values()).sort((a, b) => a.fullName.localeCompare(b.fullName)),
-      );
+      setCloudConnected(true);
+      setClients([...cloudList].sort((a, b) => a.fullName.localeCompare(b.fullName)));
     } catch {
-      setClients(localList);
+      setClients(loadLocalClients());
     } finally {
       setLoading(false);
     }
-  }, [cloudConnected]);
+  }, []);
 
   useEffect(() => {
     if (sessionReady && activeCoach) {
@@ -236,15 +224,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         updatedAt: new Date().toISOString(),
       };
 
-      saveLocalClient(client);
       if (newPhone.trim()) saveClientPhone(dni, newPhone.trim());
 
       const baseRoutines: RoutineDay[] = (SEED_ROUTINES['40123456'] || []).map((day) => ({
         ...JSON.parse(JSON.stringify(day)),
+        id: `day_${dni}_${day.dayCode}`,
         dni,
         planLabel: `PLANIFICACIÓN 1 - ${client.fullName.toUpperCase()}`,
       }));
-      saveLocalRoutinesForClient(dni, baseRoutines);
 
       await upsertClient(client, { phone: newPhone });
       await saveClientRoutineDaysToD1(dni, baseRoutines, client);
@@ -257,7 +244,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       onClientDataChanged?.(dni);
       setFeedback({
         type: 'ok',
-        text: `Alumno ${client.fullName} (DNI ${dni}) agregado a Caja y Cuotas con su rutina base.`,
+        text: `Alumno ${client.fullName} (DNI ${dni}) guardado en D1 con su rutina base.`,
       });
     } catch (error) {
       setFeedback({
@@ -281,10 +268,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       paymentStatus: nextStatus,
       updatedAt: new Date().toISOString(),
     };
-    saveLocalClient(updated);
     setClients((prev) => prev.map((c) => (c.dni === dni ? updated : c)));
     try {
-      await upsertClient(updated);
       const now = new Date();
       const ym =
         paymentDetails?.periodKey ||
@@ -299,20 +284,25 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         paymentDetails?.amount !== undefined && paymentDetails.amount > 0
           ? paymentDetails.amount
           : updated.monthlyFee;
-      await upsertPayment(dni, {
-        id: `pay_${dni}_${ym}`,
+      await upsertPayment(
         dni,
-        period: ym,
-        amount: paidAmount,
-        currency: updated.currency,
-        dueDate: updated.nextDueDate,
-        paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
-        status: recordStatus,
-        method:
-          paymentDetails?.method ||
-          (nextStatus === 'al_dia' ? 'Caja REACTIVE' : ''),
-        receiptNote: '',
-      });
+        {
+          id: `pay_${dni}_${ym}`,
+          dni,
+          period: ym,
+          amount: paidAmount,
+          currency: updated.currency,
+          dueDate: updated.nextDueDate,
+          paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
+          status: recordStatus,
+          method:
+            paymentDetails?.method ||
+            (nextStatus === 'al_dia' ? 'Caja REACTIVE' : ''),
+          receiptNote: '',
+        },
+        nextStatus,
+        'PUT',
+      );
       onClientDataChanged?.(dni);
       setFeedback({
         type: 'ok',
@@ -352,7 +342,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       nextDueDate,
       updatedAt: new Date().toISOString(),
     };
-    saveLocalClient(updated);
     saveClientPhone(dni, patch.phone);
     setClients((prev) =>
       prev
@@ -378,7 +367,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   };
 
   const handleSaveRoutineDays = async (dni: string, days: RoutineDay[]) => {
-    saveLocalRoutinesForClient(dni, days);
     const target = clients.find((c) => c.dni === dni);
     await saveClientRoutineDaysToD1(dni, days, target);
     onClientDataChanged?.(dni);

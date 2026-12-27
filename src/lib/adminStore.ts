@@ -1,4 +1,4 @@
-import { SEED_CLIENTS, SEED_CONTACTS, SEED_PAYMENTS, SEED_ROUTINES } from '../data/seedData';
+import { SEED_CLIENTS, SEED_CONTACTS, SEED_ROUTINES } from '../data/seedData';
 import {
   BaseTemplatePlan,
   CashflowStatus,
@@ -8,20 +8,16 @@ import {
   EvaluationRecord,
   MonthlyLedger,
   MonthlyLedgerEntry,
-  PaymentRecord,
   PaymentStatus,
   PlanCoverSheet,
   PrepExerciseRef,
   RoutineDay,
-  SavedPlanRecord,
   TemplateFolder,
 } from '../types';
 
 const COACHES_KEY = 'rtc_coaches_v1';
 const CATALOG_KEY = 'rtc_exercise_catalog_v1';
 const CUSTOM_CLIENTS_KEY = 'rtc_custom_clients_v1';
-const CUSTOM_ROUTINES_KEY = 'rtc_custom_routines_v1';
-const CUSTOM_PAYMENTS_KEY = 'rtc_custom_payments_v1';
 const SESSION_COACH_KEY = 'rtc_active_coach_session_v1';
 const AVATAR_PREFIX = 'rtc_avatar_';
 
@@ -347,72 +343,6 @@ export function saveLocalClient(client: ClientProfile): void {
   }
 }
 
-export function loadLocalRoutinesMap(): Record<string, RoutineDay[]> {
-  try {
-    const raw = localStorage.getItem(CUSTOM_ROUTINES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch {
-    // Fallback
-  }
-  return {};
-}
-
-export function loadLocalRoutinesForClient(dni: string): RoutineDay[] | null {
-  const map = loadLocalRoutinesMap();
-  if (Array.isArray(map[dni]) && map[dni].length > 0) {
-    return [...map[dni]].sort((a, b) => a.order - b.order);
-  }
-  return null;
-}
-
-export function saveLocalRoutinesForClient(dni: string, days: RoutineDay[]): void {
-  const map = loadLocalRoutinesMap();
-  map[dni] = days;
-  try {
-    localStorage.setItem(CUSTOM_ROUTINES_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore
-  }
-}
-
-export function loadLocalPaymentsForClient(dni: string): PaymentRecord[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_PAYMENTS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed[dni])) {
-        return parsed[dni] as PaymentRecord[];
-      }
-    }
-  } catch {
-    // Fallback
-  }
-  return [...(SEED_PAYMENTS[dni] || [])];
-}
-
-export function saveLocalPaymentForClient(dni: string, payment: PaymentRecord): void {
-  let map: Record<string, PaymentRecord[]> = {};
-  try {
-    const raw = localStorage.getItem(CUSTOM_PAYMENTS_KEY);
-    if (raw) map = JSON.parse(raw) || {};
-  } catch {
-    map = {};
-  }
-  const current = map[dni] || [...(SEED_PAYMENTS[dni] || [])];
-  const idx = current.findIndex((p) => p.id === payment.id);
-  if (idx >= 0) current[idx] = payment;
-  else current.unshift(payment);
-  map[dni] = current;
-  try {
-    localStorage.setItem(CUSTOM_PAYMENTS_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore
-  }
-}
-
 // ---------- Client Profile Photo Avatar ----------
 
 export function loadClientAvatar(dni: string): string | null {
@@ -498,7 +428,6 @@ export async function saveClientAvatarToD1(
 
 // ---------- Plan Cover Sheet (Carátula + Preparación para el movimiento) ----------
 
-const COVERS_KEY = 'rtc_plan_covers_v1';
 const SESSION_CHECKS_PREFIX = 'rtc_session_checks_';
 
 export const DEFAULT_MOBILITY_ITEMS = [
@@ -535,45 +464,6 @@ export function buildDefaultCover(client: ClientProfile): PlanCoverSheet {
   };
 }
 
-export function loadPlanCover(client: ClientProfile): PlanCoverSheet {
-  try {
-    const raw = localStorage.getItem(COVERS_KEY);
-    if (raw) {
-      const map = JSON.parse(raw) as Record<string, PlanCoverSheet>;
-      if (map?.[client.dni]) {
-        return {
-          ...buildDefaultCover(client),
-          ...map[client.dni],
-          dni: client.dni,
-        };
-      }
-    }
-  } catch {
-    // Fallback to default
-  }
-  return buildDefaultCover(client);
-}
-
-export function savePlanCover(dni: string, cover: PlanCoverSheet): void {
-  let map: Record<string, PlanCoverSheet> = {};
-  try {
-    const raw = localStorage.getItem(COVERS_KEY);
-    if (raw) map = JSON.parse(raw) || {};
-  } catch {
-    map = {};
-  }
-  map[dni] = {
-    ...cover,
-    dni,
-    updatedAt: new Date().toISOString(),
-  };
-  try {
-    localStorage.setItem(COVERS_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 export function loadSessionChecks(dni: string): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(`${SESSION_CHECKS_PREFIX}${dni}`);
@@ -595,11 +485,9 @@ export function saveSessionChecks(dni: string, checks: Record<string, boolean>):
   }
 }
 
-// ---------- Planning History per Student ----------
+// ---------- Base Template Folders ----------
 
-const PLAN_HISTORY_KEY = 'rtc_plan_history_v1';
 const TEMPLATE_FOLDERS_KEY = 'rtc_template_folders_v1';
-const LEDGER_PREFIX = 'rtc_monthly_ledger_';
 const PHONES_KEY = 'rtc_client_phones_v1';
 
 export function buildDefaultPrepEntries(items: string[], catalog: CatalogExercise[]): PrepExerciseRef[] {
@@ -617,131 +505,6 @@ export function buildDefaultPrepEntries(items: string[], catalog: CatalogExercis
       youtubeSearchQuery: matched?.youtubeSearchQuery || `${clean || label} tecnica movilidad`,
     };
   });
-}
-
-function readPlanHistoryMap(): Record<string, SavedPlanRecord[]> {
-  try {
-    const raw = localStorage.getItem(PLAN_HISTORY_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch {
-    // Ignore
-  }
-  return {};
-}
-
-function writePlanHistoryMap(map: Record<string, SavedPlanRecord[]>): void {
-  try {
-    localStorage.setItem(PLAN_HISTORY_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore
-  }
-}
-
-export function replaceLocalPlanHistoryForClient(
-  dni: string,
-  plans: SavedPlanRecord[],
-): void {
-  const map = readPlanHistoryMap();
-  map[dni] = plans;
-  writePlanHistoryMap(map);
-  const active = plans.find((p) => p.status === 'en_progreso') || plans[0];
-  if (active) {
-    saveLocalRoutinesForClient(dni, active.days);
-    savePlanCover(dni, active.cover);
-  }
-}
-
-export function loadPlanHistory(client: ClientProfile): SavedPlanRecord[] {
-  const map = readPlanHistoryMap();
-  const existing = map[client.dni];
-  if (Array.isArray(existing) && existing.length > 0) {
-    return existing;
-  }
-
-  // Seed initial active plan from current local routine or seed data
-  const currentDays =
-    loadLocalRoutinesForClient(client.dni) ||
-    SEED_ROUTINES[client.dni] ||
-    SEED_ROUTINES['40123456'] ||
-    [];
-  const seedRecord: SavedPlanRecord = {
-    id: `plan_${client.dni}_init`,
-    dni: client.dni,
-    name: client.planName || `Planificación ${client.planNumber}`,
-    assignedDate: new Date().toISOString().split('T')[0],
-    status: 'en_progreso',
-    days: JSON.parse(JSON.stringify(currentDays)).map((d: RoutineDay) => ({
-      ...d,
-      dni: client.dni,
-    })),
-    cover: loadPlanCover(client),
-    updatedAt: new Date().toISOString(),
-  };
-  map[client.dni] = [seedRecord];
-  writePlanHistoryMap(map);
-  return [seedRecord];
-}
-
-export function savePlanRecord(record: SavedPlanRecord, makeActive: boolean): SavedPlanRecord[] {
-  const map = readPlanHistoryMap();
-  const current = map[record.dni] || [];
-  const idx = current.findIndex((p) => p.id === record.id);
-  let next: SavedPlanRecord[];
-  const stamped: SavedPlanRecord = {
-    ...record,
-    status: makeActive ? 'en_progreso' : record.status,
-    updatedAt: new Date().toISOString(),
-  };
-
-  if (idx >= 0) {
-    next = current.map((p) => (p.id === record.id ? stamped : p));
-  } else {
-    next = [stamped, ...current];
-  }
-
-  if (makeActive) {
-    next = next.map((p) => ({
-      ...p,
-      status: p.id === stamped.id ? 'en_progreso' : 'archivada',
-    }));
-    saveLocalRoutinesForClient(stamped.dni, stamped.days);
-    savePlanCover(stamped.dni, stamped.cover);
-  }
-
-  map[record.dni] = next;
-  writePlanHistoryMap(map);
-  return next;
-}
-
-export function activatePlanForClient(dni: string, planId: string): SavedPlanRecord[] {
-  const map = readPlanHistoryMap();
-  const current = map[dni] || [];
-  const target = current.find((p) => p.id === planId);
-  if (!target) return current;
-
-  const next: SavedPlanRecord[] = current.map((p) => ({
-    ...p,
-    status: p.id === planId ? 'en_progreso' : 'archivada',
-  }));
-  map[dni] = next;
-  writePlanHistoryMap(map);
-  saveLocalRoutinesForClient(dni, target.days);
-  savePlanCover(dni, target.cover);
-  return next;
-}
-
-export function deletePlanFromHistory(dni: string, planId: string): SavedPlanRecord[] {
-  const map = readPlanHistoryMap();
-  const current = map[dni] || [];
-  const target = current.find((p) => p.id === planId);
-  if (!target || target.status === 'en_progreso') return current;
-  const next = current.filter((p) => p.id !== planId);
-  map[dni] = next;
-  writePlanHistoryMap(map);
-  return next;
 }
 
 // ---------- Base Template Folders ----------
@@ -885,18 +648,6 @@ function mapPaymentStatusToCashflow(status: PaymentStatus): CashflowStatus {
   return 'SUSPENDE';
 }
 
-function getPreviousMonthKey(monthKey: string): string {
-  const [yStr, mStr] = monthKey.split('-');
-  let y = parseInt(yStr || '2026', 10);
-  let m = parseInt(mStr || '12', 10);
-  m -= 1;
-  if (m <= 0) {
-    m = 12;
-    y -= 1;
-  }
-  return `${y}-${String(m).padStart(2, '0')}`;
-}
-
 function shouldAutoMarkDebe(monthKey: string, dueDay: number, referenceDate = new Date()): boolean {
   const [yStr, mStr] = monthKey.split('-');
   const y = parseInt(yStr || '2026', 10);
@@ -912,112 +663,50 @@ function shouldAutoMarkDebe(monthKey: string, dueDay: number, referenceDate = ne
   return currD >= Math.max(1, Math.min(31, dueDay || 10));
 }
 
-export function loadMonthlyLedger(
+export function buildInitialMonthlyLedger(
   monthKey: string,
   monthLabel: string,
   clients: ClientProfile[],
 ): MonthlyLedger {
   const phones = loadClientPhones();
-  let stored: MonthlyLedger | null = null;
-  let prevStored: MonthlyLedger | null = null;
-
-  try {
-    const raw = localStorage.getItem(`${LEDGER_PREFIX}${monthKey}`);
-    if (raw) stored = JSON.parse(raw) as MonthlyLedger;
-  } catch {
-    stored = null;
-  }
-
-  try {
-    const prevRaw = localStorage.getItem(`${LEDGER_PREFIX}${getPreviousMonthKey(monthKey)}`);
-    if (prevRaw) prevStored = JSON.parse(prevRaw) as MonthlyLedger;
-  } catch {
-    prevStored = null;
-  }
-
   const entries: Record<string, MonthlyLedgerEntry> = {};
-  for (const c of clients) {
-    const existing = stored?.entries?.[c.dni];
-    const prevEntry = prevStored?.entries?.[c.dni];
-    const dueDay = c.dueDay || existing?.dueDay || prevEntry?.dueDay || 10;
-    const isDueNow = shouldAutoMarkDebe(monthKey, dueDay);
 
-    if (existing) {
-      let nextStatus: CashflowStatus = existing.status;
-      // Automatically switch to DEBE once due day arrives unless coach manually set status for this month
-      if (!existing.manuallySet) {
-        if (isDueNow) {
-          nextStatus = 'DEBE';
-        } else if (existing.status === 'DEBE' && !existing.cashAmount && !existing.transferAmount) {
-          nextStatus = 'PENDIENTE';
-        }
-      }
-      entries[c.dni] = {
-        ...existing,
-        clientName: c.fullName,
-        phone: phones[c.dni] ?? existing.phone ?? '',
-        dueDay,
-        status: nextStatus,
-      };
-    } else if (prevEntry) {
-      // Duplicate previous month's roster cleanly in 0 for the new month
-      const autoStatus: CashflowStatus = isDueNow ? 'DEBE' : 'PENDIENTE';
-      entries[c.dni] = {
-        dni: c.dni,
-        clientName: c.fullName,
-        phone: phones[c.dni] ?? prevEntry.phone ?? '',
-        dueDay,
-        status: autoStatus,
-        cashAmount: 0,
-        transferAmount: 0,
-        observations: '',
-        modality: prevEntry.modality || 'Semipersonalizado 3x',
-        reminderSent: false,
-        manuallySet: false,
-      };
-    } else {
-      const initialManual = Boolean(stored && c.paymentStatus === 'al_dia');
-      const autoStatus: CashflowStatus = isDueNow
+  for (const c of clients) {
+    const dueDay = c.dueDay || 10;
+    const isDueNow = shouldAutoMarkDebe(monthKey, dueDay);
+    const cfStatus = mapPaymentStatusToCashflow(c.paymentStatus);
+    const autoStatus: CashflowStatus =
+      cfStatus === 'PAGO'
+        ? 'PAGO'
+        : isDueNow
         ? 'DEBE'
-        : mapPaymentStatusToCashflow(c.paymentStatus) === 'SUSPENDE'
+        : cfStatus === 'SUSPENDE'
         ? 'SUSPENDE'
         : 'PENDIENTE';
-      entries[c.dni] = {
-        dni: c.dni,
-        clientName: c.fullName,
-        phone: phones[c.dni] || '',
-        dueDay,
-        status: initialManual ? 'PAGO' : autoStatus,
-        cashAmount: 0,
-        transferAmount: 0,
-        observations: '',
-        modality: c.planName.toLowerCase().includes('funcional')
-          ? 'Funcional grupal'
-          : 'Semipersonalizado 3x',
-        reminderSent: false,
-        manuallySet: initialManual,
-      };
-    }
+
+    entries[c.dni] = {
+      dni: c.dni,
+      clientName: c.fullName,
+      phone: phones[c.dni] || '',
+      dueDay,
+      status: autoStatus,
+      cashAmount: 0,
+      transferAmount: 0,
+      observations: '',
+      modality: c.planName.toLowerCase().includes('funcional')
+        ? 'Funcional grupal'
+        : 'Semipersonalizado 3x',
+      reminderSent: false,
+      manuallySet: cfStatus === 'PAGO',
+    };
   }
 
   return {
     monthKey,
     monthLabel,
     entries,
-    expenses: stored?.expenses || [],
-    updatedAt: stored?.updatedAt,
+    expenses: [],
   };
-}
-
-export function saveMonthlyLedger(ledger: MonthlyLedger): void {
-  try {
-    localStorage.setItem(
-      `${LEDGER_PREFIX}${ledger.monthKey}`,
-      JSON.stringify({ ...ledger, updatedAt: new Date().toISOString() }),
-    );
-  } catch {
-    // Ignore
-  }
 }
 
 // ---------- Coach Evaluations (Salto CMJ, RM, Mobility, etc.) ----------

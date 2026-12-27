@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Eye, Flame, Play, Printer, TrendingUp, X } from 'lucide-react';
 import { makeWeightLogId } from '../data/seedData';
 import {
-  loadPlanCover,
+  buildDefaultCover,
   loadSessionChecks,
   saveSessionChecks,
 } from '../lib/adminStore';
@@ -14,6 +14,7 @@ import { PrintFitPage } from './PrintFitPage';
 interface RoutineSheetProps {
   client: ClientProfile;
   routines: RoutineDay[];
+  cover?: PlanCoverData | null;
   activeDayCode: string;
   onSelectDay: (dayCode: string) => void;
   weightLogs: WeightLog[];
@@ -791,6 +792,7 @@ const InteractiveDayView: React.FC<DaySheetContentProps> = ({
 export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   client,
   routines,
+  cover: coverProp,
   activeDayCode,
   onSelectDay,
   weightLogs,
@@ -804,15 +806,20 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   savingKey,
   lastSavedKey,
 }) => {
-  const [cover, setCover] = useState<PlanCoverData>(() => loadPlanCover(client));
+  const cover: PlanCoverData = useMemo(
+    () =>
+      coverProp
+        ? { ...buildDefaultCover(client), ...coverProp, dni: client.dni }
+        : buildDefaultCover(client),
+    [client, coverProp],
+  );
   const [sessionChecks, setSessionChecks] = useState<Record<string, boolean>>(() =>
     loadSessionChecks(client.dni),
   );
 
   useEffect(() => {
-    setCover(loadPlanCover(client));
     setSessionChecks(loadSessionChecks(client.dni));
-  }, [client, routines]);
+  }, [client.dni, routines]);
 
   useEffect(() => {
     if (!showPdfPreview || !onClosePdfPreview) return;

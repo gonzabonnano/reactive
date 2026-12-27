@@ -18,13 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BLOCK_COLORS, SEED_ROUTINES } from '../data/seedData';
-import {
-  buildDefaultCover,
-  activatePlanForClient,
-  deletePlanFromHistory,
-  loadPlanHistory,
-  savePlanRecord,
-} from '../lib/adminStore';
+import { buildDefaultCover } from '../lib/adminStore';
 import {
   activateClientPlanInD1,
   deleteClientPlanInD1,
@@ -173,7 +167,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   useEffect(() => {
     if (!selectedClient) return;
     let cancelled = false;
-    setHistory(loadPlanHistory(selectedClient));
+    setHistory([]);
     setEditingPlanId(null);
     setDraftDays([]);
     setCoverDraft(null);
@@ -199,8 +193,19 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
           days: bundle.routines,
           cover: bundle.cover || buildDefaultCover(selectedClient),
         };
-        const updated = savePlanRecord(syncedRecord, true);
-        setHistory(updated);
+        if (bundle.mode === 'cloud') {
+          const saved = await saveClientPlanToD1(
+            selectedClient.dni,
+            syncedRecord,
+            true,
+            selectedClient,
+          ).catch(() => null);
+          if (!cancelled) {
+            setHistory(saved && saved.length > 0 ? saved : [syncedRecord]);
+          }
+        } else {
+          setHistory([syncedRecord]);
+        }
       }
     })();
 
@@ -266,18 +271,16 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       cover: { ...JSON.parse(JSON.stringify(source.cover)), dni: selectedClient.dni },
     };
 
-    const next = savePlanRecord(cloned, false);
-    setHistory(next);
     setEditingPlanId(null);
     try {
       const remote = await saveClientPlanToD1(selectedClient.dni, cloned, false, selectedClient);
-      if (remote) setHistory(remote);
+      setHistory((prev) => remote ?? [...prev, cloned]);
       setFeedback(`"${copyName}" duplicada y guardada en D1 con la etiqueta Copia.`);
     } catch (error) {
       setFeedback(
         error instanceof Error
           ? error.message.slice(0, 140)
-          : `"${copyName}" duplicada localmente (error al guardar en D1).`,
+          : `"${copyName}" no se pudo duplicar en D1.`,
       );
     }
   };
@@ -303,11 +306,15 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
 
   const handleActivateHistoryPlan = async (plan: SavedPlanRecord) => {
     if (!selectedClient) return;
-    const next = activatePlanForClient(selectedClient.dni, plan.id);
-    setHistory(next);
     try {
       const remote = await activateClientPlanInD1(selectedClient.dni, plan.id);
-      if (remote) setHistory(remote);
+      setHistory((prev) =>
+        remote ??
+        prev.map((p) => ({
+          ...p,
+          status: p.id === plan.id ? 'en_progreso' : 'archivada',
+        })),
+      );
       await onSaveRoutineDays(selectedClient.dni, plan.days);
       setFeedback(`"${plan.name}" ahora está EN PROGRESO en D1 para ${selectedClient.fullName}.`);
     } catch (error) {
@@ -323,12 +330,10 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       setFeedback('No se puede eliminar la planificación que está EN PROGRESO.');
       return;
     }
-    const next = deletePlanFromHistory(selectedClient.dni, plan.id);
-    setHistory(next);
     try {
       const remote = await deleteClientPlanInD1(selectedClient.dni, plan.id);
-      if (remote) setHistory(remote);
-      setFeedback(`"${plan.name}" eliminada del historial.`);
+      setHistory((prev) => remote ?? prev.filter((p) => p.id !== plan.id));
+      setFeedback(`"${plan.name}" eliminada del historial en D1.`);
     } catch (error) {
       setFeedback(
         error instanceof Error ? error.message.slice(0, 140) : 'Error al eliminar planificación en D1.',
@@ -365,13 +370,17 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       days: clonedDays,
       cover: clonedCover,
     };
-    savePlanRecord(record, true);
     try {
-      await saveClientPlanToD1(target.dni, record, true, target);
+      const remotePlans = await saveClientPlanToD1(target.dni, record, true, target);
       await saveClientRoutineDaysToD1(target.dni, clonedDays, target);
       await onSaveRoutineDays(target.dni, clonedDays);
       if (target.dni === selectedClient?.dni) {
-        setHistory(loadPlanHistory(target));
+        if (remotePlans) {
+          setHistory(remotePlans);
+        } else {
+          const fresh = await fetchClientPlansFromD1(target.dni);
+          if (fresh) setHistory(fresh);
+        }
       }
       setAssignModalPlan(null);
       setFeedback(
@@ -615,9 +624,6 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
         days: normalizedDays,
         cover: { ...coverDraft, dni: selectedClient.dni },
       };
-      const updatedHistory = savePlanRecord(record, makeActiveOnSave);
-      setHistory(updatedHistory);
-
       const remotePlans = await saveClientPlanToD1(
         selectedClient.dni,
         record,
@@ -626,6 +632,15 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       );
       if (remotePlans) {
         setHistory(remotePlans);
+      } else {
+        setHistory((prev) => {
+          const base = makeActiveOnSave
+            ? prev.map((p) => ({ ...p, status: 'archivada' as const }))
+            : prev;
+          const idx = base.findIndex((p) => p.id === record.id);
+          if (idx >= 0) return base.map((p, i) => (i === idx ? record : p));
+          return [record, ...base];
+        });
       }
 
       if (makeActiveOnSave) {
@@ -698,7 +713,9 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
           onAssignedToClient={(dni, msg) => {
             onAssignedFromTemplates(dni, msg);
             if (selectedClient && selectedClient.dni === dni) {
-              setHistory(loadPlanHistory(selectedClient));
+              void fetchClientPlansFromD1(dni).then((plans) => {
+                if (plans) setHistory(plans);
+              });
             }
           }}
         />

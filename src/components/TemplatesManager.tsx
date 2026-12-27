@@ -12,7 +12,6 @@ import {
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   buildDefaultCover,
-  savePlanRecord,
   saveTemplateFolders,
 } from '../lib/adminStore';
 import {
@@ -179,8 +178,7 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
         days: clonedDays,
         cover: { ...JSON.parse(JSON.stringify(tpl.cover)), dni: target.dni },
       };
-      savePlanRecord(record, isFirstMonth);
-      await saveClientPlanToD1(target.dni, record, isFirstMonth, target).catch(() => null);
+      await saveClientPlanToD1(target.dni, record, isFirstMonth, target);
       if (isFirstMonth) {
         activeDays = clonedDays;
       }

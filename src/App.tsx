@@ -37,6 +37,7 @@ import {
   ClientProfile,
   ExerciseItem,
   PaymentRecord,
+  PlanCoverSheet,
   RoutineDay,
   WeightLog,
 } from './types';
@@ -54,6 +55,7 @@ function AppContent() {
   const [client, setClient] = useState<ClientProfile | null>(null);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [routines, setRoutines] = useState<RoutineDay[]>([]);
+  const [clientCover, setClientCover] = useState<PlanCoverSheet | null>(null);
   const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
   const [sourceMode, setSourceMode] = useState<DataSourceMode>('demo');
   const [activeDayCode, setActiveDayCode] = useState<string>('C');
@@ -96,6 +98,7 @@ function AppContent() {
     setClient(null);
     setPayments([]);
     setRoutines([]);
+    setClientCover(null);
     setWeightLogs([]);
     setSelectedExercise(null);
     setAvatarUrl(null);
@@ -177,6 +180,7 @@ function AppContent() {
       setClient(bundle.client);
       setPayments(bundle.payments);
       setRoutines(bundle.routines);
+      setClientCover(bundle.cover ?? null);
       setWeightLogs(bundle.weightLogs);
       setSourceMode(bundle.mode);
       setAvatarUrl(bundle.client.avatarUrl || loadClientAvatar(bundle.client.dni));
@@ -483,6 +487,7 @@ function AppContent() {
           <RoutineSheet
             client={client}
             routines={routines}
+            cover={clientCover}
             activeDayCode={activeDayCode}
             onSelectDay={setActiveDayCode}
             weightLogs={weightLogs}

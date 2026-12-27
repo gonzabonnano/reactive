@@ -46,6 +46,12 @@ import {
   onRequestPut as ledgerPut,
 } from '../functions/api/ledger/[monthKey]';
 import {
+  onRequestDelete as pagosDelete,
+  onRequestGet as pagosGet,
+  onRequestPost as pagosPost,
+  onRequestPut as pagosPut,
+} from '../functions/api/pagos/index';
+import {
   onRequestGet as paymentsGet,
   onRequestPost as paymentsPost,
 } from '../functions/api/payments/index';
@@ -114,6 +120,16 @@ async function handleApiRequest(
 
   if (path === '/api/seed') {
     return dispatchMethod(request, env, ctx, {}, { POST: seedPost });
+  }
+
+  if (path === '/api/pagos') {
+    return dispatchMethod(
+      request,
+      env,
+      ctx,
+      {},
+      { GET: pagosGet, POST: pagosPost, PUT: pagosPut, DELETE: pagosDelete },
+    );
   }
 
   if (path === '/api/payments') {
