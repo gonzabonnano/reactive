@@ -1779,6 +1779,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
               ? 'Activadores'
               : 'Todas'
           }
+          onChangeCatalog={onChangeCatalog}
           onSelect={handleCatalogPick}
           onClose={() => setPickerCtx(null)}
         />
