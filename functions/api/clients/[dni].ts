@@ -1,4 +1,5 @@
 import {
+  ClientPlanRow,
   ClientRow,
   Env,
   PagesFunction,
@@ -8,6 +9,7 @@ import {
   cleanDni,
   ensureSchema,
   jsonResponse,
+  mapClientPlanRow,
   mapClientRow,
   mapPaymentRow,
   mapRoutineRow,
@@ -33,7 +35,7 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       return jsonResponse({ error: 'Alumno no encontrado.' }, 404);
     }
 
-    const [paymentsRes, routinesRes, logsRes] = await Promise.all([
+    const [paymentsRes, routinesRes, logsRes, plansRes] = await Promise.all([
       env.DB.prepare('SELECT * FROM payments WHERE dni = ? ORDER BY due_date DESC LIMIT 40')
         .bind(dni)
         .all<PaymentRow>(),
@@ -43,13 +45,32 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       env.DB.prepare('SELECT * FROM weight_logs WHERE dni = ? LIMIT 250')
         .bind(dni)
         .all<WeightLogRow>(),
+      env.DB.prepare(
+        `SELECT * FROM client_plans
+         WHERE dni = ?
+         ORDER BY CASE WHEN status = 'en_progreso' THEN 0 ELSE 1 END ASC, assigned_date DESC, updated_at DESC
+         LIMIT 60`,
+      )
+        .bind(dni)
+        .all<ClientPlanRow>(),
     ]);
+
+    const plans = plansRes.results.map(mapClientPlanRow);
+    const activePlan = plans.find((p) => p.status === 'en_progreso') || plans[0];
+    const routines =
+      routinesRes.results.length > 0
+        ? routinesRes.results.map(mapRoutineRow)
+        : Array.isArray(activePlan?.days)
+        ? activePlan.days
+        : [];
 
     return jsonResponse({
       client: mapClientRow(clientRow),
       payments: paymentsRes.results.map(mapPaymentRow),
-      routines: routinesRes.results.map(mapRoutineRow),
+      routines,
       weightLogs: logsRes.results.map(mapWeightLogRow),
+      plans,
+      cover: activePlan?.cover || null,
     });
   } catch (err) {
     console.error('Get client bundle failed:', err);

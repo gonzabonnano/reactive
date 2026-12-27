@@ -59,6 +59,29 @@ CREATE TABLE IF NOT EXISTS routines (
 
 CREATE INDEX IF NOT EXISTS idx_routines_dni ON routines(dni);
 
+CREATE TABLE IF NOT EXISTS client_plans (
+  id TEXT PRIMARY KEY,
+  dni TEXT NOT NULL,
+  name TEXT NOT NULL,
+  assigned_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'archivada',
+  is_copy INTEGER NOT NULL DEFAULT 0,
+  days_json TEXT NOT NULL,
+  cover_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (dni) REFERENCES clients(dni) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_plans_dni ON client_plans(dni);
+
+CREATE TABLE IF NOT EXISTS monthly_ledgers (
+  month_key TEXT PRIMARY KEY,
+  month_label TEXT NOT NULL,
+  entries_json TEXT NOT NULL,
+  expenses_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS weight_logs (
   id TEXT PRIMARY KEY,
   dni TEXT NOT NULL,

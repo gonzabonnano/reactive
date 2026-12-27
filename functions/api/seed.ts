@@ -130,13 +130,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     for (const r of body.routines || []) {
       const dni = cleanDni(String(r.dni || ''));
-      const id = sanitizeId(String(r.id || ''));
-      if (dni.length < 6 || !id) continue;
+      const dayCode = String(r.dayCode || 'A').slice(0, 10);
+      if (dni.length < 6) continue;
+      const id = `day_${dni}_${sanitizeId(dayCode || 'A')}`;
       await env.DB.prepare(
         `INSERT INTO routines (
           id, dni, day_code, title, focus, sort_order, plan_label, blocks_json, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
+          dni = excluded.dni,
           day_code = excluded.day_code,
           title = excluded.title,
           focus = excluded.focus,
@@ -148,7 +150,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         .bind(
           id,
           dni,
-          String(r.dayCode || 'A').slice(0, 10),
+          dayCode,
           String(r.title || 'Día A').slice(0, 80),
           String(r.focus || '').slice(0, 120),
           Number(r.order) || 1,

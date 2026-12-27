@@ -8,14 +8,19 @@ import {
 import {
   ClientContact,
   ClientProfile,
+  MonthlyLedger,
   PaymentRecord,
+  PlanCoverSheet,
   RoutineDay,
+  SavedPlanRecord,
   WeightLog,
 } from '../types';
 import {
   loadLocalClients,
   loadLocalPaymentsForClient,
   loadLocalRoutinesForClient,
+  replaceLocalPlanHistoryForClient,
+  savePlanCover,
 } from './adminStore';
 import { cleanDni } from './utils';
 
@@ -26,6 +31,8 @@ export interface LoadedClientBundle {
   payments: PaymentRecord[];
   routines: RoutineDay[];
   weightLogs: WeightLog[];
+  plans?: SavedPlanRecord[];
+  cover?: PlanCoverSheet | null;
   mode: DataSourceMode;
 }
 
@@ -53,6 +60,16 @@ function saveLocalLogs(dni: string, logs: WeightLog[]): void {
 function isJsonResponse(res: Response): boolean {
   const ct = res.headers.get('Content-Type') || '';
   return ct.includes('application/json');
+}
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  if (!isJsonResponse(res)) return fallback;
+  try {
+    const data = (await res.json()) as { error?: string };
+    return data.error || fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export async function checkCloudConnection(): Promise<boolean> {
@@ -107,14 +124,24 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
         payments: PaymentRecord[];
         routines: RoutineDay[];
         weightLogs: WeightLog[];
+        plans?: SavedPlanRecord[];
+        cover?: PlanCoverSheet | null;
       };
 
       if (data?.client) {
+        if (data.cover) {
+          savePlanCover(dni, data.cover);
+        }
+        if (Array.isArray(data.plans) && data.plans.length > 0) {
+          replaceLocalPlanHistoryForClient(dni, data.plans);
+        }
         return {
           client: data.client,
           payments: (data.payments || []).sort((a, b) => b.dueDate.localeCompare(a.dueDate)),
           routines: (data.routines || []).sort((a, b) => a.order - b.order),
           weightLogs: data.weightLogs || [],
+          plans: data.plans,
+          cover: data.cover ?? null,
           mode: 'cloud',
         };
       }
@@ -169,7 +196,7 @@ export async function saveWeightLog(
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      throw new Error('No se pudo guardar el peso en Cloudflare D1.');
+      throw new Error(await readErrorMessage(res, 'No se pudo guardar el peso en Cloudflare D1.'));
     }
   } else {
     saveLocalLogs(cleanId, nextLogs);
@@ -204,7 +231,7 @@ export async function getClientContact(rawDni: string): Promise<ClientContact | 
 export async function upsertClient(
   client: ClientProfile,
   contact?: Partial<ClientContact>,
-): Promise<void> {
+): Promise<boolean> {
   const dni = cleanDni(client.dni);
   const nowIso = new Date().toISOString();
   const payload: ClientProfile = {
@@ -239,12 +266,14 @@ export async function upsertClient(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ client: payload, contact: contactPayload }),
   });
+  if (!isJsonResponse(res)) return false;
   if (!res.ok) {
-    throw new Error('No se pudo guardar el alumno en Cloudflare D1.');
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar el alumno en Cloudflare D1.'));
   }
+  return true;
 }
 
-export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Promise<void> {
+export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Promise<boolean> {
   const dni = cleanDni(dniRaw);
   const id = payment.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const payload: PaymentRecord = {
@@ -266,9 +295,11 @@ export async function upsertPayment(dniRaw: string, payment: PaymentRecord): Pro
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  if (!isJsonResponse(res)) return false;
   if (!res.ok) {
-    throw new Error('No se pudo guardar el pago en Cloudflare D1.');
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar el pago en Cloudflare D1.'));
   }
+  return true;
 }
 
 export async function removePayment(dniRaw: string, paymentId: string): Promise<void> {
@@ -277,23 +308,58 @@ export async function removePayment(dniRaw: string, paymentId: string): Promise<
     `/api/clients/${encodeURIComponent(dni)}/payments?id=${encodeURIComponent(paymentId)}`,
     { method: 'DELETE' },
   );
-  if (!res.ok) {
-    throw new Error('No se pudo eliminar el pago en Cloudflare D1.');
+  if (isJsonResponse(res) && !res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo eliminar el pago en Cloudflare D1.'));
   }
+}
+
+export async function saveClientRoutineDaysToD1(
+  dniRaw: string,
+  days: RoutineDay[],
+  clientHint?: ClientProfile,
+): Promise<boolean> {
+  const dni = cleanDni(dniRaw);
+  const sanitizedDays = days.map((routine, idx) => {
+    const dayCode = routine.dayCode.slice(0, 10);
+    return {
+      ...routine,
+      id: `day_${dni}_${dayCode.replace(/[^a-zA-Z0-9_-]/g, '_') || idx + 1}`,
+      dni,
+      dayCode,
+      title: routine.title.slice(0, 80),
+      focus: (routine.focus || '').slice(0, 120),
+      order: Number(routine.order) || idx + 1,
+      planLabel: (routine.planLabel || '').slice(0, 80),
+      blocks: routine.blocks.slice(0, 12),
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/routines`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days: sanitizedDays, client: clientHint }),
+  });
+  if (!isJsonResponse(res)) return false;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar la rutina en Cloudflare D1.'));
+  }
+  return true;
 }
 
 export async function upsertRoutineDay(dniRaw: string, routine: RoutineDay): Promise<void> {
   const dni = cleanDni(dniRaw);
-  const id = routine.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const dayCode = routine.dayCode.slice(0, 10);
+  const id = `day_${dni}_${dayCode.replace(/[^a-zA-Z0-9_-]/g, '_') || 'A'}`;
   const payload: RoutineDay = {
     id,
     dni,
-    dayCode: routine.dayCode.slice(0, 10),
+    dayCode,
     title: routine.title.slice(0, 80),
     focus: (routine.focus || '').slice(0, 120),
     order: Number(routine.order) || 1,
     planLabel: (routine.planLabel || '').slice(0, 80),
-    blocks: routine.blocks.slice(0, 10),
+    blocks: routine.blocks.slice(0, 12),
     updatedAt: new Date().toISOString(),
   };
 
@@ -302,9 +368,129 @@ export async function upsertRoutineDay(dniRaw: string, routine: RoutineDay): Pro
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    throw new Error('No se pudo guardar la rutina en Cloudflare D1.');
+  if (isJsonResponse(res) && !res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar la rutina en Cloudflare D1.'));
   }
+}
+
+export async function fetchClientPlansFromD1(rawDni: string): Promise<SavedPlanRecord[] | null> {
+  const dni = cleanDni(rawDni);
+  if (dni.length < 6) return null;
+  try {
+    const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok || !isJsonResponse(res)) return null;
+    const data = (await res.json()) as { plans?: SavedPlanRecord[] };
+    if (!Array.isArray(data.plans)) return null;
+    if (data.plans.length > 0) {
+      replaceLocalPlanHistoryForClient(dni, data.plans);
+    }
+    return data.plans;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveClientPlanToD1(
+  rawDni: string,
+  plan: SavedPlanRecord,
+  makeActive: boolean,
+  clientHint?: ClientProfile,
+): Promise<SavedPlanRecord[] | null> {
+  const dni = cleanDni(rawDni);
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan, makeActive, client: clientHint }),
+  });
+  if (!isJsonResponse(res)) return null;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar la planificación en D1.'));
+  }
+  const data = (await res.json()) as { plans?: SavedPlanRecord[] };
+  if (Array.isArray(data.plans)) {
+    replaceLocalPlanHistoryForClient(dni, data.plans);
+    return data.plans;
+  }
+  return null;
+}
+
+export async function activateClientPlanInD1(
+  rawDni: string,
+  planId: string,
+): Promise<SavedPlanRecord[] | null> {
+  const dni = cleanDni(rawDni);
+  const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activatePlanId: planId }),
+  });
+  if (!isJsonResponse(res)) return null;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo activar la planificación en D1.'));
+  }
+  const data = (await res.json()) as { plans?: SavedPlanRecord[] };
+  if (Array.isArray(data.plans)) {
+    replaceLocalPlanHistoryForClient(dni, data.plans);
+    return data.plans;
+  }
+  return null;
+}
+
+export async function deleteClientPlanInD1(
+  rawDni: string,
+  planId: string,
+): Promise<SavedPlanRecord[] | null> {
+  const dni = cleanDni(rawDni);
+  const res = await fetch(
+    `/api/clients/${encodeURIComponent(dni)}/plans?id=${encodeURIComponent(planId)}`,
+    { method: 'DELETE' },
+  );
+  if (!isJsonResponse(res)) return null;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo eliminar la planificación en D1.'));
+  }
+  const data = (await res.json()) as { plans?: SavedPlanRecord[] };
+  if (Array.isArray(data.plans)) {
+    replaceLocalPlanHistoryForClient(dni, data.plans);
+    return data.plans;
+  }
+  return null;
+}
+
+export async function fetchMonthlyLedgerFromD1(
+  monthKey: string,
+): Promise<MonthlyLedger | null> {
+  try {
+    const res = await fetch(`/api/ledger/${encodeURIComponent(monthKey)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok || !isJsonResponse(res)) return null;
+    const data = (await res.json()) as { ledger?: MonthlyLedger | null };
+    return data.ledger ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMonthlyLedgerToD1(ledger: MonthlyLedger): Promise<boolean> {
+  const res = await fetch(`/api/ledger/${encodeURIComponent(ledger.monthKey)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      monthLabel: ledger.monthLabel,
+      entries: ledger.entries,
+      expenses: ledger.expenses,
+    }),
+  });
+  if (!isJsonResponse(res)) return false;
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, 'No se pudo guardar la caja mensual en D1.'));
+  }
+  return true;
 }
 
 export async function seedDemoDataToD1(): Promise<number> {

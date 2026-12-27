@@ -3,6 +3,7 @@ import {
   PagesFunction,
   PaymentRow,
   cleanDni,
+  ensureClientExists,
   ensureSchema,
   jsonResponse,
   mapPaymentRow,
@@ -33,6 +34,7 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
 async function handleUpsertPayment(request: Request, env: Env, dni: string): Promise<Response> {
   await ensureSchema(env.DB);
   const body = (await request.json()) as Record<string, unknown>;
+  await ensureClientExists(env.DB, dni);
   const id = sanitizeId(String(body.id || `pay_${dni}_${Date.now()}`));
   if (!id) return jsonResponse({ error: 'ID de pago inválido.' }, 400);
 

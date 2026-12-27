@@ -22,6 +22,12 @@ import {
   onRequestPut as clientPaymentsPut,
 } from '../functions/api/clients/[dni]/payments';
 import {
+  onRequestDelete as clientPlansDelete,
+  onRequestGet as clientPlansGet,
+  onRequestPost as clientPlansPost,
+  onRequestPut as clientPlansPut,
+} from '../functions/api/clients/[dni]/plans';
+import {
   onRequestPost as clientRoutinesPost,
   onRequestPut as clientRoutinesPut,
 } from '../functions/api/clients/[dni]/routines';
@@ -34,6 +40,11 @@ import {
   onRequestPost as clientsPost,
 } from '../functions/api/clients/index';
 import { onRequestGet as healthGet } from '../functions/api/health';
+import {
+  onRequestGet as ledgerGet,
+  onRequestPost as ledgerPost,
+  onRequestPut as ledgerPut,
+} from '../functions/api/ledger/[monthKey]';
 import {
   onRequestGet as paymentsGet,
   onRequestPost as paymentsPost,
@@ -113,6 +124,17 @@ async function handleApiRequest(
     return dispatchMethod(request, env, ctx, {}, { GET: clientsGet, POST: clientsPost });
   }
 
+  const ledgerMatch = path.match(/^\/api\/ledger\/([^/]+)$/);
+  if (ledgerMatch) {
+    return dispatchMethod(
+      request,
+      env,
+      ctx,
+      { monthKey: ledgerMatch[1] },
+      { GET: ledgerGet, PUT: ledgerPut, POST: ledgerPost },
+    );
+  }
+
   const avatarMatch = path.match(/^\/api\/avatars\/([^/]+)$/);
   if (avatarMatch) {
     return dispatchMethod(
@@ -147,6 +169,22 @@ async function handleApiRequest(
         PUT: clientPaymentsPut,
         POST: clientPaymentsPost,
         DELETE: clientPaymentsDelete,
+      },
+    );
+  }
+
+  const clientPlansMatch = path.match(/^\/api\/clients\/([^/]+)\/plans$/);
+  if (clientPlansMatch) {
+    return dispatchMethod(
+      request,
+      env,
+      ctx,
+      { dni: clientPlansMatch[1] },
+      {
+        GET: clientPlansGet,
+        PUT: clientPlansPut,
+        POST: clientPlansPost,
+        DELETE: clientPlansDelete,
       },
     );
   }

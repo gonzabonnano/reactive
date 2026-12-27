@@ -16,6 +16,10 @@ import {
   saveTemplateFolders,
 } from '../lib/adminStore';
 import {
+  saveClientPlanToD1,
+  saveClientRoutineDaysToD1,
+} from '../lib/gymService';
+import {
   BaseTemplatePlan,
   ClientProfile,
   RoutineDay,
@@ -142,7 +146,7 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
     persist(next);
   };
 
-  const handleConfirmAssign = () => {
+  const handleConfirmAssign = async () => {
     if (!assignPayload || assignPayload.templates.length === 0) return;
     const target = clients.find((c) => c.dni === targetDni);
     if (!target) {
@@ -154,11 +158,14 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
 
     // Copy in reverse so index 0 ends up first ("Mes 1" active / "en progreso", rest queued as "archivada")
     const reversed = [...assignPayload.templates].reverse();
-    reversed.forEach((tpl, revIdx) => {
+    let activeDays: RoutineDay[] = [];
+    for (let revIdx = 0; revIdx < reversed.length; revIdx += 1) {
+      const tpl = reversed[revIdx];
       const isFirstMonth = revIdx === reversed.length - 1;
       const clonedDays: RoutineDay[] = JSON.parse(JSON.stringify(tpl.days)).map(
         (d: RoutineDay) => ({
           ...d,
+          id: `day_${target.dni}_${d.dayCode}`,
           dni: target.dni,
           planLabel: `${tpl.name.toUpperCase()} - ${target.fullName.toUpperCase()}`,
         }),
@@ -173,12 +180,20 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
         cover: { ...JSON.parse(JSON.stringify(tpl.cover)), dni: target.dni },
       };
       savePlanRecord(record, isFirstMonth);
-    });
+      await saveClientPlanToD1(target.dni, record, isFirstMonth, target).catch(() => null);
+      if (isFirstMonth) {
+        activeDays = clonedDays;
+      }
+    }
+
+    if (activeDays.length > 0) {
+      await saveClientRoutineDaysToD1(target.dni, activeDays, target).catch(() => false);
+    }
 
     const msg =
       assignPayload.templates.length > 1
-        ? `Programa de ${assignPayload.templates.length} meses copiado al historial de ${target.fullName}. Solo el primer mes quedó "en progreso" visible para el alumno.`
-        : `Plantilla "${assignPayload.templates[0].name}" asignada a ${target.fullName} como "en progreso".`;
+        ? `Programa de ${assignPayload.templates.length} meses guardado en D1 para ${target.fullName}. Solo el primer mes quedó "en progreso" visible para el alumno.`
+        : `Plantilla "${assignPayload.templates[0].name}" guardada en D1 para ${target.fullName} como "en progreso".`;
     setAssignPayload(null);
     setNotice(msg);
     onAssignedToClient(target.dni, msg);

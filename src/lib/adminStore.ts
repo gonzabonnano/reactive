@@ -640,6 +640,20 @@ function writePlanHistoryMap(map: Record<string, SavedPlanRecord[]>): void {
   }
 }
 
+export function replaceLocalPlanHistoryForClient(
+  dni: string,
+  plans: SavedPlanRecord[],
+): void {
+  const map = readPlanHistoryMap();
+  map[dni] = plans;
+  writePlanHistoryMap(map);
+  const active = plans.find((p) => p.status === 'en_progreso') || plans[0];
+  if (active) {
+    saveLocalRoutinesForClient(dni, active.days);
+    savePlanCover(dni, active.cover);
+  }
+}
+
 export function loadPlanHistory(client: ClientProfile): SavedPlanRecord[] {
   const map = readPlanHistoryMap();
   const existing = map[client.dni];

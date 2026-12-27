@@ -18,6 +18,10 @@ import {
   saveClientPhone,
   saveMonthlyLedger,
 } from '../lib/adminStore';
+import {
+  fetchMonthlyLedgerFromD1,
+  saveMonthlyLedgerToD1,
+} from '../lib/gymService';
 import { formatCurrency } from '../lib/utils';
 import {
   CashflowStatus,
@@ -29,7 +33,11 @@ import {
 
 interface MonthlyCashflowSheetProps {
   clients: ClientProfile[];
-  onSyncClientStatus: (dni: string, status: PaymentStatus) => Promise<void>;
+  onSyncClientStatus: (
+    dni: string,
+    status: PaymentStatus,
+    paymentDetails?: { amount?: number; method?: string; periodKey?: string },
+  ) => Promise<void>;
   onUpdateClientBasics: (
     dni: string,
     patch: {
@@ -70,6 +78,8 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const [ledger, setLedger] = useState<MonthlyLedger>(() =>
     loadMonthlyLedger(activeMonth.key, activeMonth.label, clients),
   );
+  const saveTimerRef = React.useRef<number | null>(null);
+  const paymentTimerRef = React.useRef<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [showExpenses, setShowExpenses] = useState(false);
   const [newExpConcept, setNewExpConcept] = useState('');
@@ -84,13 +94,79 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const [editDueDay, setEditDueDay] = useState('10');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Merge roster changes without wiping already loaded entries
   useEffect(() => {
-    setLedger(loadMonthlyLedger(activeMonth.key, activeMonth.label, clients));
+    const base = loadMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+    setLedger((prev) => {
+      if (prev.monthKey !== activeMonth.key) return base;
+      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...base.entries };
+      for (const [dni, existingEntry] of Object.entries(prev.entries)) {
+        if (mergedEntries[dni]) {
+          mergedEntries[dni] = {
+            ...mergedEntries[dni],
+            ...existingEntry,
+            clientName: mergedEntries[dni].clientName,
+            dueDay: mergedEntries[dni].dueDay,
+          };
+        }
+      }
+      return {
+        ...prev,
+        entries: mergedEntries,
+      };
+    });
   }, [activeMonth.key, activeMonth.label, clients]);
 
-  const persist = (next: MonthlyLedger) => {
+  // Fetch authoritative monthly ledger from Cloudflare D1 when switching month
+  useEffect(() => {
+    let cancelled = false;
+    void fetchMonthlyLedgerFromD1(activeMonth.key).then((remote) => {
+      if (cancelled || !remote) return;
+      const base = loadMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...base.entries };
+      for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
+        const clientMeta = base.entries[dni];
+        mergedEntries[dni] = {
+          ...(clientMeta || remoteEntry),
+          ...remoteEntry,
+          clientName: clientMeta?.clientName || remoteEntry.clientName,
+          dueDay: clientMeta?.dueDay || remoteEntry.dueDay,
+        };
+      }
+      const next: MonthlyLedger = {
+        monthKey: activeMonth.key,
+        monthLabel: activeMonth.label,
+        entries: mergedEntries,
+        expenses: Array.isArray(remote.expenses) ? remote.expenses : base.expenses,
+        updatedAt: remote.updatedAt,
+      };
+      setLedger(next);
+      saveMonthlyLedger(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMonth.key, activeMonth.label]);
+
+  const flushLedgerToD1 = (next: MonthlyLedger, immediate = false) => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (immediate) {
+      void saveMonthlyLedgerToD1(next).catch(() => undefined);
+    } else {
+      saveTimerRef.current = window.setTimeout(() => {
+        void saveMonthlyLedgerToD1(next).catch(() => undefined);
+      }, 300);
+    }
+  };
+
+  const persist = (next: MonthlyLedger, immediate = false) => {
     setLedger(next);
     saveMonthlyLedger(next);
+    flushLedgerToD1(next, immediate);
   };
 
   const updateEntry = (
@@ -107,15 +183,13 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
       patch.transferAmount !== undefined ? patch.transferAmount : current.transferAmount || 0;
 
     // Auto-switch to PAGO when entering any cash or transfer amount
-    const paymentEntered =
-      (patch.cashAmount !== undefined || patch.transferAmount !== undefined) &&
-      nextCash + nextTransfer > 0;
+    const amountModified =
+      patch.cashAmount !== undefined || patch.transferAmount !== undefined;
+    const paymentEntered = amountModified && nextCash + nextTransfer > 0;
 
     const nextStatus: CashflowStatus = paymentEntered
       ? 'PAGO'
       : patch.status ?? current.status;
-
-    const statusChanged = nextStatus !== current.status;
 
     const updatedEntry: MonthlyLedgerEntry = {
       ...current,
@@ -133,14 +207,37 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         [dni]: updatedEntry,
       },
     };
-    persist(next);
+    persist(next, syncStatus);
 
     if (patch.phone !== undefined) {
       saveClientPhone(dni, patch.phone);
     }
 
-    if ((syncStatus && patch.status) || (paymentEntered && statusChanged)) {
-      onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus));
+    if ((syncStatus && patch.status) || amountModified) {
+      const methodParts: string[] = [];
+      if (nextCash > 0) methodParts.push('Efectivo');
+      if (nextTransfer > 0) methodParts.push('Transferencia');
+      const method = methodParts.join(' + ') || (nextStatus === 'PAGO' ? 'Caja REACTIVE' : '');
+      const amount = nextCash + nextTransfer;
+
+      if (paymentTimerRef.current[dni]) {
+        window.clearTimeout(paymentTimerRef.current[dni]);
+      }
+      if (syncStatus) {
+        void onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus), {
+          amount,
+          method,
+          periodKey: activeMonth.key,
+        });
+      } else {
+        paymentTimerRef.current[dni] = window.setTimeout(() => {
+          void onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus), {
+            amount,
+            method,
+            periodKey: activeMonth.key,
+          });
+        }, 450);
+      }
     }
   };
 

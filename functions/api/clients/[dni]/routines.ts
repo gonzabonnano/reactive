@@ -2,45 +2,12 @@ import {
   Env,
   PagesFunction,
   cleanDni,
+  ensureClientExists,
   ensureSchema,
   jsonResponse,
-  sanitizeId,
+  makeScopedRoutineId,
+  replaceClientRoutines,
 } from '../../../utils/cf';
-
-async function upsertRoutineDay(env: Env, dni: string, body: Record<string, unknown>) {
-  const id = sanitizeId(String(body.id || `day_${dni}_${body.dayCode || 'A'}`));
-  if (!id) return null;
-  const now = new Date().toISOString();
-  const blocks = Array.isArray(body.blocks) ? body.blocks.slice(0, 10) : [];
-
-  await env.DB.prepare(
-    `INSERT INTO routines (
-      id, dni, day_code, title, focus, sort_order, plan_label, blocks_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      day_code = excluded.day_code,
-      title = excluded.title,
-      focus = excluded.focus,
-      sort_order = excluded.sort_order,
-      plan_label = excluded.plan_label,
-      blocks_json = excluded.blocks_json,
-      updated_at = excluded.updated_at`,
-  )
-    .bind(
-      id,
-      dni,
-      String(body.dayCode || 'A').slice(0, 10),
-      String(body.title || 'Día A').slice(0, 80),
-      String(body.focus || '').slice(0, 120),
-      Number(body.order) || 1,
-      String(body.planLabel || '').slice(0, 80),
-      JSON.stringify(blocks),
-      now,
-    )
-    .run();
-
-  return id;
-}
 
 export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params, env }) => {
   if (!env.DB) return jsonResponse({ error: 'Binding DB no configurado.' }, 500);
@@ -49,9 +16,50 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
 
   try {
     await ensureSchema(env.DB);
-    const body = (await request.json()) as Record<string, unknown>;
-    const id = await upsertRoutineDay(env, dni, body);
-    if (!id) return jsonResponse({ error: 'Rutina inválida.' }, 400);
+    const body = (await request.json()) as {
+      days?: Array<Record<string, unknown>>;
+      client?: Record<string, unknown>;
+    } & Record<string, unknown>;
+
+    await ensureClientExists(env.DB, dni, body.client);
+
+    if (Array.isArray(body.days)) {
+      const ids = await replaceClientRoutines(env.DB, dni, body.days);
+      return jsonResponse({ ok: true, ids, dni });
+    }
+
+    const dayCode = String(body.dayCode || 'A').slice(0, 10);
+    const id = makeScopedRoutineId(dni, dayCode, 0);
+    const now = new Date().toISOString();
+    const blocks = Array.isArray(body.blocks) ? body.blocks.slice(0, 12) : [];
+
+    await env.DB.prepare(
+      `INSERT INTO routines (
+        id, dni, day_code, title, focus, sort_order, plan_label, blocks_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        dni = excluded.dni,
+        day_code = excluded.day_code,
+        title = excluded.title,
+        focus = excluded.focus,
+        sort_order = excluded.sort_order,
+        plan_label = excluded.plan_label,
+        blocks_json = excluded.blocks_json,
+        updated_at = excluded.updated_at`,
+    )
+      .bind(
+        id,
+        dni,
+        dayCode,
+        String(body.title || `DÍA "${dayCode}"`).slice(0, 80),
+        String(body.focus || '').slice(0, 120),
+        Number(body.order) || 1,
+        String(body.planLabel || '').slice(0, 80),
+        JSON.stringify(blocks),
+        now,
+      )
+      .run();
+
     return jsonResponse({ ok: true, id, dni });
   } catch (err) {
     console.error('Upsert routine failed:', err);

@@ -32,10 +32,10 @@ import {
 import {
   checkCloudConnection,
   listAllClients,
+  saveClientRoutineDaysToD1,
   seedDemoDataToD1,
   upsertClient,
   upsertPayment,
-  upsertRoutineDay,
 } from '../lib/gymService';
 import { cleanDni, getPaymentStatusLabel } from '../lib/utils';
 import {
@@ -246,12 +246,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       }));
       saveLocalRoutinesForClient(dni, baseRoutines);
 
-      if (cloudConnected) {
-        await upsertClient(client, { phone: newPhone });
-        for (const day of baseRoutines) {
-          await upsertRoutineDay(dni, day);
-        }
-      }
+      await upsertClient(client, { phone: newPhone });
+      await saveClientRoutineDaysToD1(dni, baseRoutines, client);
 
       setNewDni('');
       setNewName('');
@@ -273,7 +269,11 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     }
   };
 
-  const handleSyncClientStatus = async (dni: string, nextStatus: PaymentStatus) => {
+  const handleSyncClientStatus = async (
+    dni: string,
+    nextStatus: PaymentStatus,
+    paymentDetails?: { amount?: number; method?: string; periodKey?: string },
+  ) => {
     const target = clients.find((c) => c.dni === dni);
     if (!target) return;
     const updated: ClientProfile = {
@@ -283,38 +283,50 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     };
     saveLocalClient(updated);
     setClients((prev) => prev.map((c) => (c.dni === dni ? updated : c)));
-    if (cloudConnected) {
-      try {
-        await upsertClient(updated);
-        const now = new Date();
-        const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const recordStatus =
-          nextStatus === 'al_dia'
-            ? 'pagado'
-            : nextStatus === 'vencido'
-            ? 'vencido'
-            : 'pendiente';
-        await upsertPayment(dni, {
-          id: `pay_${dni}_${ym}`,
-          dni,
-          period: ym,
-          amount: updated.monthlyFee,
-          currency: updated.currency,
-          dueDate: updated.nextDueDate,
-          paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
-          status: recordStatus,
-          method: nextStatus === 'al_dia' ? 'Caja REACTIVE' : '',
-          receiptNote: '',
-        });
-      } catch {
-        // Keep local sync intact
-      }
+    try {
+      await upsertClient(updated);
+      const now = new Date();
+      const ym =
+        paymentDetails?.periodKey ||
+        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const recordStatus =
+        nextStatus === 'al_dia'
+          ? 'pagado'
+          : nextStatus === 'vencido'
+          ? 'vencido'
+          : 'pendiente';
+      const paidAmount =
+        paymentDetails?.amount !== undefined && paymentDetails.amount > 0
+          ? paymentDetails.amount
+          : updated.monthlyFee;
+      await upsertPayment(dni, {
+        id: `pay_${dni}_${ym}`,
+        dni,
+        period: ym,
+        amount: paidAmount,
+        currency: updated.currency,
+        dueDate: updated.nextDueDate,
+        paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
+        status: recordStatus,
+        method:
+          paymentDetails?.method ||
+          (nextStatus === 'al_dia' ? 'Caja REACTIVE' : ''),
+        receiptNote: '',
+      });
+      onClientDataChanged?.(dni);
+      setFeedback({
+        type: 'ok',
+        text: `Pago y estado de ${target.fullName} guardados en D1 ("${getPaymentStatusLabel(nextStatus)}").`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'err',
+        text:
+          error instanceof Error
+            ? error.message.slice(0, 140)
+            : 'No se pudo guardar el pago en Cloudflare D1.',
+      });
     }
-    onClientDataChanged?.(dni);
-    setFeedback({
-      type: 'ok',
-      text: `Estado de ${target.fullName} sincronizado con su tarjeta de membresía: "${getPaymentStatusLabel(nextStatus)}".`,
-    });
   };
 
   const handleUpdateClientBasics = async (
@@ -347,27 +359,28 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         .map((c) => (c.dni === dni ? updated : c))
         .sort((a, b) => a.fullName.localeCompare(b.fullName)),
     );
-    if (cloudConnected) {
-      try {
-        await upsertClient(updated, { phone: patch.phone });
-      } catch {
-        // Local update remains intact
-      }
+    try {
+      await upsertClient(updated, { phone: patch.phone });
+      onClientDataChanged?.(dni);
+      setFeedback({
+        type: 'ok',
+        text: `Datos de ${patch.fullName} actualizados en D1 (vence el día ${patch.dueDay} de cada mes).`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'err',
+        text:
+          error instanceof Error
+            ? error.message.slice(0, 140)
+            : 'No se pudieron actualizar los datos en D1.',
+      });
     }
-    onClientDataChanged?.(dni);
-    setFeedback({
-      type: 'ok',
-      text: `Datos de ${patch.fullName} actualizados (vence el día ${patch.dueDay} de cada mes).`,
-    });
   };
 
   const handleSaveRoutineDays = async (dni: string, days: RoutineDay[]) => {
     saveLocalRoutinesForClient(dni, days);
-    if (cloudConnected) {
-      for (const d of days) {
-        await upsertRoutineDay(dni, d);
-      }
-    }
+    const target = clients.find((c) => c.dni === dni);
+    await saveClientRoutineDaysToD1(dni, days, target);
     onClientDataChanged?.(dni);
   };
 

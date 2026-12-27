@@ -55,6 +55,11 @@ export function sanitizeId(raw: string): string {
     .slice(0, 128);
 }
 
+export function makeScopedRoutineId(dni: string, dayCode: string, index = 0): string {
+  const cleanCode = sanitizeId(dayCode || 'A') || 'A';
+  return index > 0 ? `day_${dni}_${cleanCode}_${index}` : `day_${dni}_${cleanCode}`;
+}
+
 let schemaInitialized = false;
 
 export async function ensureSchema(db: D1Database): Promise<void> {
@@ -124,6 +129,30 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     `),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_routines_dni ON routines(dni)`),
     db.prepare(`
+      CREATE TABLE IF NOT EXISTS client_plans (
+        id TEXT PRIMARY KEY,
+        dni TEXT NOT NULL,
+        name TEXT NOT NULL,
+        assigned_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'archivada',
+        is_copy INTEGER NOT NULL DEFAULT 0,
+        days_json TEXT NOT NULL,
+        cover_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (dni) REFERENCES clients(dni) ON DELETE CASCADE
+      )
+    `),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_client_plans_dni ON client_plans(dni)`),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS monthly_ledgers (
+        month_key TEXT PRIMARY KEY,
+        month_label TEXT NOT NULL,
+        entries_json TEXT NOT NULL,
+        expenses_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
       CREATE TABLE IF NOT EXISTS weight_logs (
         id TEXT PRIMARY KEY,
         dni TEXT NOT NULL,
@@ -146,7 +175,6 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_weight_logs_dni ON weight_logs(dni)`),
   ]);
 
-  // Idempotent migration if an earlier clients table was created without avatar_base64
   try {
     const info = await db.prepare('PRAGMA table_info(clients)').all<{ name: string }>();
     const hasAvatarBase64 = info.results.some((col) => col.name === 'avatar_base64');
@@ -158,6 +186,99 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   }
 
   schemaInitialized = true;
+}
+
+export async function ensureClientExists(
+  db: D1Database,
+  dni: string,
+  clientHint?: Record<string, unknown>,
+): Promise<void> {
+  const existing = await db.prepare('SELECT dni FROM clients WHERE dni = ?')
+    .bind(dni)
+    .first<{ dni: string }>();
+  if (existing) return;
+
+  const now = new Date().toISOString();
+  const fullName = String(clientHint?.fullName || `Alumno ${dni}`).trim().slice(0, 120);
+  const planName = String(clientHint?.planName || 'Planificación 1 · Fuerza Base').trim().slice(0, 80);
+  const planNumber = Number.isFinite(Number(clientHint?.planNumber)) ? Number(clientHint?.planNumber) : 1;
+  const cycleLabel = String(clientHint?.cycleLabel || 'Diciembre 2026').trim().slice(0, 60);
+  const objective = String(clientHint?.objective || 'Fuerza general y control motor').trim().slice(0, 200);
+  const coachName = String(clientHint?.coachName || 'Gonza Bonnano').trim().slice(0, 80);
+  const active = clientHint?.active === false ? 0 : 1;
+  const monthlyFee = Math.max(0, Number(clientHint?.monthlyFee) || 0);
+  const currency = clientHint?.currency === 'USD' ? 'USD' : 'ARS';
+  const dueDay = Math.min(31, Math.max(1, Math.round(Number(clientHint?.dueDay) || 10)));
+  const nextDueDate = String(clientHint?.nextDueDate || '2026-12-10').slice(0, 20);
+  const paymentStatus = String(clientHint?.paymentStatus || 'al_dia');
+
+  await db.prepare(
+    `INSERT OR IGNORE INTO clients (
+      dni, full_name, plan_name, plan_number, cycle_label, objective, coach_name,
+      active, monthly_fee, currency, due_day, next_due_date, payment_status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      dni,
+      fullName,
+      planName,
+      planNumber,
+      cycleLabel,
+      objective,
+      coachName,
+      active,
+      monthlyFee,
+      currency,
+      dueDay,
+      nextDueDate,
+      paymentStatus,
+      now,
+    )
+    .run();
+}
+
+export async function replaceClientRoutines(
+  db: D1Database,
+  dni: string,
+  days: Array<Record<string, unknown>>,
+): Promise<string[]> {
+  const now = new Date().toISOString();
+  const seenCodes = new Map<string, number>();
+  const statements: D1PreparedStatement[] = [
+    db.prepare('DELETE FROM routines WHERE dni = ?').bind(dni),
+  ];
+  const savedIds: string[] = [];
+
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i];
+    const dayCode = String(day.dayCode || `D${i + 1}`).slice(0, 10);
+    const prevCount = seenCodes.get(dayCode) || 0;
+    seenCodes.set(dayCode, prevCount + 1);
+    const id = makeScopedRoutineId(dni, dayCode, prevCount);
+    const blocks = Array.isArray(day.blocks) ? day.blocks.slice(0, 12) : [];
+
+    savedIds.push(id);
+    statements.push(
+      db.prepare(
+        `INSERT INTO routines (
+          id, dni, day_code, title, focus, sort_order, plan_label, blocks_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        id,
+        dni,
+        dayCode,
+        String(day.title || `DÍA "${dayCode}"`).slice(0, 80),
+        String(day.focus || '').slice(0, 120),
+        Number(day.order) || i + 1,
+        String(day.planLabel || '').slice(0, 80),
+        JSON.stringify(blocks),
+        now,
+      ),
+    );
+  }
+
+  await db.batch(statements);
+  return savedIds;
 }
 
 export interface ClientRow {
@@ -257,6 +378,46 @@ export function mapRoutineRow(row: RoutineRow) {
     order: Number(row.sort_order) || 1,
     planLabel: row.plan_label || '',
     blocks,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface ClientPlanRow {
+  id: string;
+  dni: string;
+  name: string;
+  assigned_date: string;
+  status: string;
+  is_copy: number;
+  days_json: string;
+  cover_json: string;
+  updated_at: string;
+}
+
+export function mapClientPlanRow(row: ClientPlanRow) {
+  let days: unknown[] = [];
+  let cover: Record<string, unknown> = {};
+  try {
+    const parsedDays = JSON.parse(row.days_json);
+    if (Array.isArray(parsedDays)) days = parsedDays;
+  } catch {
+    days = [];
+  }
+  try {
+    const parsedCover = JSON.parse(row.cover_json);
+    if (parsedCover && typeof parsedCover === 'object') cover = parsedCover as Record<string, unknown>;
+  } catch {
+    cover = {};
+  }
+  return {
+    id: row.id,
+    dni: row.dni,
+    name: row.name,
+    assignedDate: row.assigned_date,
+    status: row.status === 'en_progreso' ? 'en_progreso' : 'archivada',
+    isCopy: Boolean(row.is_copy),
+    days,
+    cover,
     updatedAt: row.updated_at,
   };
 }
