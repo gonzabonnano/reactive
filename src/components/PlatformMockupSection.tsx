@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -50,8 +50,26 @@ const SCREENS: {
   },
 ];
 
+const SCREEN_ORDER: MockupScreen[] = ['perfil', 'planificacion', 'progresos'];
+
 export const PlatformMockupSection: React.FC = () => {
-  const [screen, setScreen] = useState<MockupScreen>('planificacion');
+  const [screen, setScreen] = useState<MockupScreen>('perfil');
+  const [cycleKey, setCycleKey] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setScreen((prev) => {
+        const idx = SCREEN_ORDER.indexOf(prev);
+        return SCREEN_ORDER[(idx + 1) % SCREEN_ORDER.length];
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cycleKey]);
+
+  const handleManualSelect = (next: MockupScreen) => {
+    setScreen(next);
+    setCycleKey((k) => k + 1);
+  };
 
   return (
     <section
@@ -82,7 +100,7 @@ export const PlatformMockupSection: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setScreen(item.id)}
+                  onClick={() => handleManualSelect(item.id)}
                   className={`w-full text-left p-4 border transition-colors flex items-start gap-3.5 ${
                     isActive
                       ? 'bg-[#14171D] border-[#005cf8] text-white'
@@ -339,6 +357,7 @@ export const PlatformMockupSection: React.FC = () => {
                               stroke="#005cf8"
                               strokeWidth={2.5}
                               fill="url(#mockCmjGrad)"
+                              isAnimationActive={false}
                               dot={{ r: 3.5, fill: '#005cf8', stroke: '#fff', strokeWidth: 1.5 }}
                             />
                           </AreaChart>
@@ -388,7 +407,7 @@ export const PlatformMockupSection: React.FC = () => {
                       <button
                         key={nav.id}
                         type="button"
-                        onClick={() => setScreen(nav.id)}
+                        onClick={() => handleManualSelect(nav.id)}
                         className={`flex flex-col items-center gap-0.5 py-1 text-[9px] font-semibold transition-colors ${
                           active ? 'text-[#005cf8]' : 'text-neutral-400 hover:text-neutral-700'
                         }`}
