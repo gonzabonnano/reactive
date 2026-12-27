@@ -563,7 +563,11 @@ function AppContent() {
         />
 
         {/* Progress Bar below Membership Card */}
-        <PlanProgressBar routines={routines} weightLogs={weightLogs} />
+        <PlanProgressBar
+          routines={routines}
+          weightLogs={weightLogs}
+          activeDayCode={activeTab === 'rutina' ? activeDayCode : activeRoutineDay?.dayCode}
+        />
 
         {/* Active View */}
         {activeTab === 'rutina' && (

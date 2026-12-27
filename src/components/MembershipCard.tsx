@@ -150,13 +150,22 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
 interface PlanProgressBarProps {
   routines: RoutineDay[];
   weightLogs: WeightLog[];
+  activeDayCode?: string;
 }
 
 export const PlanProgressBar: React.FC<PlanProgressBarProps> = ({
   routines,
   weightLogs,
+  activeDayCode,
 }) => {
   if (!routines || routines.length === 0) return null;
+
+  const selectedDay =
+    activeDayCode && activeDayCode !== 'CARATULA'
+      ? routines.find((d) => d.dayCode === activeDayCode)
+      : undefined;
+
+  const scopedDays = selectedDay ? [selectedDay] : routines;
 
   const completedKeys = new Set<string>();
   for (const log of weightLogs) {
@@ -170,7 +179,7 @@ export const PlanProgressBar: React.FC<PlanProgressBarProps> = ({
   let completedRows = 0;
   const weekTotals = new Map<string, { total: number; done: number }>();
 
-  for (const day of routines) {
+  for (const day of scopedDays) {
     for (const block of day.blocks) {
       for (const ex of block.exercises) {
         for (const w of ex.weeks) {
@@ -204,6 +213,14 @@ export const PlanProgressBar: React.FC<PlanProgressBarProps> = ({
     .filter((item): item is { num: number; short: string; stats: { total: number; done: number } } => Boolean(item))
     .sort((a, b) => a.num - b.num);
 
+  const cleanDayLabel = selectedDay
+    ? (selectedDay.title || `DIA ${selectedDay.dayCode}`)
+        .replace(/["'“”]/g, '')
+        .replace(/DÍA/gi, 'DIA')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+
   return (
     <section
       aria-label="Progreso de la planificación"
@@ -211,7 +228,7 @@ export const PlanProgressBar: React.FC<PlanProgressBarProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-sheet italic font-extrabold uppercase tracking-wider text-xs sm:text-sm text-white">
-          Progreso de la rutina
+          {selectedDay ? `PROGRESO - ${cleanDayLabel}` : 'Progreso de la rutina'}
         </span>
 
         <div className="flex items-center gap-2 shrink-0">
