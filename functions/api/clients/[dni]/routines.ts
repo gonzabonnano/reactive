@@ -18,6 +18,7 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
     await ensureSchema(env.DB);
     const body = (await request.json()) as {
       days?: Array<Record<string, unknown>>;
+      resetWeights?: boolean;
       client?: Record<string, unknown>;
     } & Record<string, unknown>;
 
@@ -25,6 +26,9 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
 
     if (Array.isArray(body.days)) {
       const ids = await replaceClientRoutines(env.DB, dni, body.days);
+      if (body.resetWeights) {
+        await env.DB.prepare('DELETE FROM weight_logs WHERE dni = ?').bind(dni).run();
+      }
       return jsonResponse({ ok: true, ids, dni });
     }
 

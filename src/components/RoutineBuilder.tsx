@@ -18,9 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import { BLOCK_COLORS, SEED_ROUTINES } from '../data/seedData';
-import { buildDefaultCover } from '../lib/adminStore';
+import { buildDefaultCover, cloneRoutineDaysFresh } from '../lib/adminStore';
 import {
   activateClientPlanInD1,
+  clearClientWeightLogs,
   deleteClientPlanInD1,
   fetchClientPlansFromD1,
   lookupClientByDni,
@@ -54,7 +55,7 @@ interface RoutineBuilderProps {
   onChangeCatalog: (next: CatalogExercise[]) => void;
   folders: TemplateFolder[];
   onChangeFolders: (next: TemplateFolder[]) => void;
-  onSaveRoutineDays: (dni: string, days: RoutineDay[]) => Promise<void>;
+  onSaveRoutineDays: (dni: string, days: RoutineDay[], resetWeights?: boolean) => Promise<void>;
   onAssignedFromTemplates: (dni: string, message: string) => void;
   onPreviewClient: (dni: string) => void;
 }
@@ -181,6 +182,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   const [editorTab, setEditorTab] = useState<'cover' | 'day'>('day');
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [makeActiveOnSave, setMakeActiveOnSave] = useState(true);
+  const [isNewOrDuplicatePlan, setIsNewOrDuplicatePlan] = useState(false);
 
   // Modals
   const [pickerCtx, setPickerCtx] = useState<PickerContext | null>(null);
@@ -259,9 +261,14 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     if (!selectedClient) return;
     const today = new Date().toISOString().split('T')[0];
     setEditingPlanId(duplicateAsNew ? `plan_${selectedClient.dni}_${Date.now().toString(36)}` : plan.id);
+    setIsNewOrDuplicatePlan(duplicateAsNew);
     setPlanName(duplicateAsNew ? `${plan.name} (Copia)` : plan.name);
     setAssignedDate(duplicateAsNew ? today : plan.assignedDate);
-    setDraftDays(JSON.parse(JSON.stringify(plan.days)));
+    setDraftDays(
+      duplicateAsNew
+        ? cloneRoutineDaysFresh(plan.days, selectedClient.dni)
+        : JSON.parse(JSON.stringify(plan.days)),
+    );
     setCoverDraft(JSON.parse(JSON.stringify(plan.cover)));
     setMakeActiveOnSave(duplicateAsNew ? true : plan.status === 'en_progreso');
     setActiveDayIdx(0);
@@ -274,6 +281,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     const today = new Date().toISOString().split('T')[0];
     const nextNum = history.length + 1;
     setEditingPlanId(`plan_${selectedClient.dni}_${Date.now().toString(36)}`);
+    setIsNewOrDuplicatePlan(true);
     setPlanName(`Planificación ${nextNum} · ${selectedClient.fullName}`);
     setAssignedDate(today);
     setDraftDays([createEmptyDay(selectedClient.dni, selectedClient.fullName, 'A', 1)]);
@@ -296,6 +304,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       counter += 1;
     }
 
+    const freshDays = cloneRoutineDaysFresh(source.days, selectedClient.dni);
     const cloned: SavedPlanRecord = {
       id: `plan_${selectedClient.dni}_${Date.now().toString(36)}`,
       dni: selectedClient.dni,
@@ -303,11 +312,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       assignedDate: today,
       status: 'archivada',
       isCopy: true,
-      days: JSON.parse(JSON.stringify(source.days)).map((d: RoutineDay) => ({
-        ...d,
-        dni: selectedClient.dni,
-        id: `day_${selectedClient.dni}_${d.dayCode}`,
-      })),
+      days: freshDays,
       cover: { ...JSON.parse(JSON.stringify(source.cover)), dni: selectedClient.dni },
     };
 
@@ -347,7 +352,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   const handleActivateHistoryPlan = async (plan: SavedPlanRecord) => {
     if (!selectedClient) return;
     try {
-      const remote = await activateClientPlanInD1(selectedClient.dni, plan.id);
+      const remote = await activateClientPlanInD1(selectedClient.dni, plan.id, true);
       setHistory((prev) =>
         remote ??
         prev.map((p) => ({
@@ -355,8 +360,9 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
           status: p.id === plan.id ? 'en_progreso' : 'archivada',
         })),
       );
-      await onSaveRoutineDays(selectedClient.dni, plan.days);
-      setFeedback(`"${plan.name}" ahora está EN PROGRESO en D1 para ${selectedClient.fullName}.`);
+      await onSaveRoutineDays(selectedClient.dni, plan.days, true);
+      await clearClientWeightLogs(selectedClient.dni);
+      setFeedback(`"${plan.name}" ahora está EN PROGRESO en D1 para ${selectedClient.fullName} con pesos limpios.`);
     } catch (error) {
       setFeedback(
         error instanceof Error ? error.message.slice(0, 140) : 'Error al activar planificación en D1.',
@@ -389,13 +395,10 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       return;
     }
     const today = new Date().toISOString().split('T')[0];
-    const clonedDays: RoutineDay[] = JSON.parse(JSON.stringify(assignModalPlan.days)).map(
-      (d: RoutineDay) => ({
-        ...d,
-        id: `day_${target.dni}_${d.dayCode}`,
-        dni: target.dni,
-        planLabel: `${assignModalPlan.name.toUpperCase()} - ${target.fullName.toUpperCase()}`,
-      }),
+    const clonedDays: RoutineDay[] = cloneRoutineDaysFresh(
+      assignModalPlan.days,
+      target.dni,
+      `${assignModalPlan.name.toUpperCase()} - ${target.fullName.toUpperCase()}`,
     );
     const clonedCover: PlanCoverSheet = {
       ...JSON.parse(JSON.stringify(assignModalPlan.cover)),
@@ -411,9 +414,10 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       cover: clonedCover,
     };
     try {
-      const remotePlans = await saveClientPlanToD1(target.dni, record, true, target);
-      await saveClientRoutineDaysToD1(target.dni, clonedDays, target);
-      await onSaveRoutineDays(target.dni, clonedDays);
+      const remotePlans = await saveClientPlanToD1(target.dni, record, true, target, true);
+      await saveClientRoutineDaysToD1(target.dni, clonedDays, target, true);
+      await clearClientWeightLogs(target.dni);
+      await onSaveRoutineDays(target.dni, clonedDays, true);
       if (target.dni === selectedClient?.dni) {
         if (remotePlans) {
           setHistory(remotePlans);
@@ -424,7 +428,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       }
       setAssignModalPlan(null);
       setFeedback(
-        `"${assignModalPlan.name}" asignada a ${target.fullName} y guardada EN PROGRESO en D1.`,
+        `"${assignModalPlan.name}" asignada a ${target.fullName} y guardada EN PROGRESO en D1 con semanas limpias.`,
       );
     } catch (error) {
       setAssignModalPlan(null);
@@ -664,11 +668,13 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
         days: normalizedDays,
         cover: { ...coverDraft, dni: selectedClient.dni },
       };
+      const shouldResetWeights = makeActiveOnSave && isNewOrDuplicatePlan;
       const remotePlans = await saveClientPlanToD1(
         selectedClient.dni,
         record,
         makeActiveOnSave,
         selectedClient,
+        shouldResetWeights,
       );
       if (remotePlans) {
         setHistory(remotePlans);
@@ -684,8 +690,12 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       }
 
       if (makeActiveOnSave) {
-        await onSaveRoutineDays(selectedClient.dni, normalizedDays);
+        await onSaveRoutineDays(selectedClient.dni, normalizedDays, shouldResetWeights);
+        if (shouldResetWeights) {
+          await clearClientWeightLogs(selectedClient.dni);
+        }
       }
+      setIsNewOrDuplicatePlan(false);
       setFeedback(
         makeActiveOnSave
           ? `"${record.name}" guardada en D1 y marcada EN PROGRESO para ${selectedClient.fullName}.`

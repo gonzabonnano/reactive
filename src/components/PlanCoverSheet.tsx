@@ -18,6 +18,7 @@ interface PlanCoverSheetProps {
   onSelectDay?: (dayCode: string) => void;
   isPrintClone?: boolean;
   showCoverTable?: boolean;
+  embedded?: boolean;
 }
 
 const WEEKS = ['S1', 'S2', 'S3', 'S4'] as const;
@@ -31,6 +32,7 @@ export const PlanCoverSheet: React.FC<PlanCoverSheetProps> = ({
   onSelectDay,
   isPrintClone = false,
   showCoverTable,
+  embedded = false,
 }) => {
   const dayCodes =
     routines.length > 0 ? routines.map((r) => r.dayCode) : ['A', 'B', 'C'];
@@ -82,8 +84,12 @@ export const PlanCoverSheet: React.FC<PlanCoverSheetProps> = ({
 
   return (
     <article
-      className={`bg-white border border-neutral-300 shadow-sm print-sheet ${
-        isPrintClone ? 'p-0 border-0 shadow-none' : 'p-5 sm:p-8 lg:p-10'
+      className={`bg-white print-sheet ${
+        isPrintClone
+          ? 'p-0 border-0 shadow-none'
+          : embedded
+          ? 'border border-[#005cf8]/30 rounded-xl shadow-sm p-4 sm:p-5'
+          : 'border border-neutral-300 shadow-sm p-5 sm:p-8 lg:p-10'
       }`}
     >
       {/* Top PDF Cover Table (shown in PDF export; hidden on web view per preference) */}
@@ -370,11 +376,11 @@ export const PlanCoverSheet: React.FC<PlanCoverSheetProps> = ({
                               cue: info.cue,
                             })
                           }
+                          aria-label={`Ver video de ${item}`}
                           title="Ver video del ejercicio"
-                          className="no-print inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-[#005cf8] bg-[#EEF4FF] border border-[#005cf8]/30 hover:bg-[#005cf8] hover:text-white transition-colors shrink-0"
+                          className="no-print inline-flex items-center justify-center w-7 h-7 rounded-md text-[#005cf8] bg-[#EEF4FF] border border-[#005cf8]/30 hover:bg-[#005cf8] hover:text-white transition-colors shrink-0"
                         >
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                          Video
+                          <Play className="w-3 h-3 fill-current" />
                         </button>
                       )}
                     </li>
@@ -412,11 +418,11 @@ export const PlanCoverSheet: React.FC<PlanCoverSheetProps> = ({
                               cue: info.cue,
                             })
                           }
+                          aria-label={`Ver video de ${item}`}
                           title="Ver video del ejercicio"
-                          className="no-print inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-[#005cf8] bg-[#EEF4FF] border border-[#005cf8]/30 hover:bg-[#005cf8] hover:text-white transition-colors shrink-0"
+                          className="no-print inline-flex items-center justify-center w-7 h-7 rounded-md text-[#005cf8] bg-[#EEF4FF] border border-[#005cf8]/30 hover:bg-[#005cf8] hover:text-white transition-colors shrink-0"
                         >
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                          Video
+                          <Play className="w-3 h-3 fill-current" />
                         </button>
                       )}
                     </li>

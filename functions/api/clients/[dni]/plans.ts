@@ -49,6 +49,7 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
       plan?: Record<string, unknown>;
       makeActive?: boolean;
       activatePlanId?: string;
+      resetWeights?: boolean;
       client?: Record<string, unknown>;
     };
 
@@ -87,6 +88,9 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
         dni,
         Array.isArray(mapped.days) ? (mapped.days as Array<Record<string, unknown>>) : [],
       );
+      if (body.resetWeights) {
+        await env.DB.prepare('DELETE FROM weight_logs WHERE dni = ?').bind(dni).run();
+      }
       const plans = await loadPlans(env, dni);
       return jsonResponse({ ok: true, plans });
     }
@@ -155,6 +159,9 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
 
     if (makeActive) {
       await replaceClientRoutines(env.DB, dni, days);
+      if (body.resetWeights) {
+        await env.DB.prepare('DELETE FROM weight_logs WHERE dni = ?').bind(dni).run();
+      }
     }
 
     const plans = await loadPlans(env, dni);

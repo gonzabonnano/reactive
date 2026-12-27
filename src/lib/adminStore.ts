@@ -836,5 +836,28 @@ export function saveClientEvaluations(dni: string, records: EvaluationRecord[]):
   }
 }
 
+export function cloneRoutineDaysFresh(
+  days: RoutineDay[],
+  targetDni: string,
+  planLabelOverride?: string,
+): RoutineDay[] {
+  const stamp = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  const cloned = JSON.parse(JSON.stringify(days || [])) as RoutineDay[];
 
-
+  return cloned.map((day, dIdx) => ({
+    ...day,
+    id: `day_${targetDni}_${day.dayCode}`,
+    dni: targetDni,
+    planLabel: planLabelOverride ?? day.planLabel,
+    blocks: (day.blocks || []).map((block, bIdx) => ({
+      ...block,
+      id: `blk_${stamp}_${dIdx}_${bIdx}_${rand}`,
+      exercises: (block.exercises || []).map((ex, eIdx) => ({
+        ...ex,
+        id: `ex_${stamp}_${dIdx}_${bIdx}_${eIdx}_${rand}`,
+        weeks: (ex.weeks || []).map((w) => ({ ...w })),
+      })),
+    })),
+  }));
+}

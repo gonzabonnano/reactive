@@ -17,6 +17,7 @@ import { SEED_ROUTINES } from '../data/seedData';
 import {
   authenticateCoach,
   clearSessionCoach,
+  cloneRoutineDaysFresh,
   getSessionCoach,
   hashPassword,
   loadCoaches,
@@ -29,6 +30,7 @@ import {
 } from '../lib/adminStore';
 import {
   checkCloudConnection,
+  clearClientWeightLogs,
   listAllClients,
   saveClientRoutineDaysToD1,
   seedDemoDataToD1,
@@ -248,15 +250,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
       if (newPhone.trim()) saveClientPhone(dni, newPhone.trim());
 
-      const baseRoutines: RoutineDay[] = (SEED_ROUTINES['40123456'] || []).map((day) => ({
-        ...JSON.parse(JSON.stringify(day)),
-        id: `day_${dni}_${day.dayCode}`,
+      const baseRoutines: RoutineDay[] = cloneRoutineDaysFresh(
+        SEED_ROUTINES['40123456'] || [],
         dni,
-        planLabel: `PLANIFICACIÓN 1 - ${client.fullName.toUpperCase()}`,
-      }));
+        `PLANIFICACIÓN 1 - ${client.fullName.toUpperCase()}`,
+      );
 
       await upsertClient(client, { phone: newPhone });
-      await saveClientRoutineDaysToD1(dni, baseRoutines, client);
+      await saveClientRoutineDaysToD1(dni, baseRoutines, client, true);
+      await clearClientWeightLogs(dni);
 
       setNewDni('');
       setNewName('');
@@ -388,9 +390,16 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     }
   };
 
-  const handleSaveRoutineDays = async (dni: string, days: RoutineDay[]) => {
+  const handleSaveRoutineDays = async (
+    dni: string,
+    days: RoutineDay[],
+    resetWeights = false,
+  ) => {
     const target = clients.find((c) => c.dni === dni);
-    await saveClientRoutineDaysToD1(dni, days, target);
+    await saveClientRoutineDaysToD1(dni, days, target, resetWeights);
+    if (resetWeights) {
+      await clearClientWeightLogs(dni);
+    }
     onClientDataChanged?.(dni);
   };
 

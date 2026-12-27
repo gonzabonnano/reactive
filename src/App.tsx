@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Camera,
   ClipboardList,
   CreditCard,
+  Flame,
   LogOut,
-  Printer,
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
@@ -15,7 +14,7 @@ import { DniLogin } from './components/DniLogin';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExerciseModal } from './components/ExerciseModal';
 import { LandingPage } from './components/LandingPage';
-import { MembershipCard } from './components/MembershipCard';
+import { MembershipCard, PlanProgressBar } from './components/MembershipCard';
 import { PaymentsView } from './components/PaymentsView';
 import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
@@ -191,8 +190,6 @@ function AppContent() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
-  const [isotipoMenuOpen, setIsotipoMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     saveNavState({
@@ -217,24 +214,6 @@ function AppContent() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  useEffect(() => {
-    if (!isotipoMenuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsotipoMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsotipoMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [isotipoMenuOpen]);
-
   const clearStudentSession = () => {
     localStorage.removeItem(LAST_DNI_KEY);
     setClient(null);
@@ -247,7 +226,6 @@ function AppContent() {
     setAvatarUrl(null);
     setShowAvatarModal(false);
     setShowPdfPreview(false);
-    setIsotipoMenuOpen(false);
     setLoginError(null);
   };
 
@@ -434,6 +412,11 @@ function AppContent() {
     setShowPdfPreview(true);
   };
 
+  const activeRoutineDay = useMemo(
+    () => routines.find((d) => d.dayCode === activeDayCode) || routines[0] || null,
+    [routines, activeDayCode],
+  );
+
   // Public studio landing page (default)
   if (viewMode === 'home') {
     return (
@@ -514,148 +497,44 @@ function AppContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F7F8] flex flex-col pb-20 md:pb-10 print:min-h-0 print:bg-white print:pb-0">
-      {/* Top Bar Contract: Black floating menu with white logo + isotipo and #005cf8 primary action */}
-      <header className="no-print sticky top-0 z-30 bg-[#0A0A0C]/95 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-8">
-          {/* Zone 1: Official brand isotipo + white logo (returns to landing page) */}
-          <button
-            type="button"
-            onClick={() => setViewMode('home')}
-            className="flex items-center gap-2.5 shrink-0"
-            aria-label="REACTIVE Club de Entrenamiento - Inicio"
-          >
-            <img src="/assets/brand/reactive_logo_white.png" alt="REACTIVE Club de Entrenamiento" className="h-7 sm:h-8 w-auto object-contain" />
-          </button>
-
-          {/* Zone 2: Clean single-line student navigation links (no coach controls visible) */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-            {(
-              [
-                { id: 'rutina', label: 'Rutina' },
-                { id: 'pagos', label: 'Pagos' },
-                { id: 'progreso', label: 'Progreso' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
-                  activeTab === item.id
-                    ? 'border-[#005cf8] text-white font-semibold'
-                    : 'border-transparent text-neutral-400 hover:text-white'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Zone 3: Isotipo Quick Menu Dropdown (options adapt to Coach vs Student profile) */}
-          <div className="relative flex items-center shrink-0" ref={menuRef}>
+    <div className="min-h-screen bg-[#F6F7F8] flex flex-col pb-20 print:min-h-0 print:bg-white print:pb-0">
+      {/* Top Floating Strip: Only Calentamiento (blue) + Routine Day Tabs */}
+      {activeTab === 'rutina' && routines.length > 0 && (
+        <header className="no-print sticky top-0 z-30 bg-[#0A0A0C]/95 backdrop-blur-md border-b border-white/10 shadow-md">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
             <button
               type="button"
-              onClick={() => setIsotipoMenuOpen((v) => !v)}
-              aria-label="Menú de opciones"
-              aria-expanded={isotipoMenuOpen}
-              className="flex items-center justify-center w-10 h-10 bg-white/10 hover:bg-[#005cf8] border border-white/15 transition-colors rounded-sm shrink-0"
+              onClick={() => setActiveDayCode('CARATULA')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-sheet italic text-xs sm:text-sm uppercase tracking-wider transition-all whitespace-nowrap shrink-0 min-h-[36px] ${
+                activeDayCode === 'CARATULA'
+                  ? 'bg-[#005cf8] text-white font-extrabold ring-2 ring-white/80 shadow-sm'
+                  : 'bg-[#005cf8]/85 hover:bg-[#005cf8] text-white font-bold'
+              }`}
             >
-              <img
-                src="/assets/brand/reactive_isotipo_white.png"
-                alt="REACTIVE"
-                className="h-5 w-auto object-contain"
-              />
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              Calentamiento
             </button>
 
-            {isotipoMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 top-12 z-50 w-60 bg-[#0A0A0C] text-white border border-white/15 shadow-2xl py-1.5"
-              >
-                <div className="px-3.5 py-2 border-b border-white/10">
-                  <p className="text-[10px] font-mono uppercase tracking-wider text-[#6EA8FF]">
-                    Perfil Alumno
-                  </p>
-                  <p className="text-xs font-semibold truncate mt-0.5">
-                    {client.fullName}
-                  </p>
-                </div>
-
-                <div className="py-1 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('rutina');
-                      setIsotipoMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <ClipboardList className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Mi rutina
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('pagos');
-                      setIsotipoMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <CreditCard className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Pagos y vencimientos
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('progreso');
-                      setIsotipoMenuOpen(false);
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <TrendingUp className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Mi progreso
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsotipoMenuOpen(false);
-                      handleTriggerPrint();
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Imprimir / Descargar PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsotipoMenuOpen(false);
-                      setShowAvatarModal(true);
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Foto de perfil
-                  </button>
-                  <div className="my-1 border-t border-white/10" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsotipoMenuOpen(false);
-                      handleLogout();
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    {previewingAsCoach ? 'Volver al Panel Coach' : 'Cerrar sesión'}
-                  </button>
-                </div>
-              </div>
-            )}
+            {routines.map((day) => {
+              const isActive = activeDayCode !== 'CARATULA' && day.dayCode === activeRoutineDay?.dayCode;
+              return (
+                <button
+                  key={day.id}
+                  type="button"
+                  onClick={() => setActiveDayCode(day.dayCode)}
+                  className={`px-3.5 py-1.5 rounded-lg font-sheet italic text-xs sm:text-sm uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                    isActive
+                      ? 'bg-white text-[#111315] font-extrabold shadow-sm'
+                      : 'bg-white/10 text-neutral-300 hover:bg-white/20 hover:text-white font-bold'
+                  }`}
+                >
+                  {day.title}
+                </button>
+              );
+            })}
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Main Content Workspace */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 print:max-w-none print:m-0 print:p-0 print:space-y-0">
@@ -681,8 +560,10 @@ function AppContent() {
           client={client}
           avatarUrl={avatarUrl}
           onEditAvatar={() => setShowAvatarModal(true)}
-          onChangeDni={handleLogout}
         />
+
+        {/* Progress Bar below Membership Card */}
+        <PlanProgressBar routines={routines} weightLogs={weightLogs} />
 
         {/* Active View */}
         {activeTab === 'rutina' && (
@@ -717,12 +598,12 @@ function AppContent() {
 
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation (< 15% viewport height, student-only tabs) */}
+      {/* Bottom Navigation Bar (Rutina · Pagos · Progreso · Red Cerrar sesión) */}
       <nav
-        aria-label="Navegación móvil"
-        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-neutral-200 pb-safe"
+        aria-label="Navegación del socio"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200 pb-safe shadow-[0_-2px_10px_rgba(0,0,0,0.04)]"
       >
-        <div className="grid grid-cols-3 h-14">
+        <div className="max-w-2xl mx-auto grid grid-cols-4 h-14">
           {(
             [
               { id: 'rutina', label: 'Rutina', icon: ClipboardList },
@@ -738,7 +619,7 @@ function AppContent() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                  active ? 'text-[#111315] font-semibold' : 'text-neutral-500'
+                  active ? 'text-[#111315] font-semibold' : 'text-neutral-500 hover:text-[#111315]'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -746,6 +627,15 @@ function AppContent() {
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{previewingAsCoach ? 'Salir' : 'Cerrar sesión'}</span>
+          </button>
         </div>
       </nav>
 

@@ -4,16 +4,15 @@ import {
   Camera,
   CheckCircle2,
   Clock,
-  LogOut,
 } from 'lucide-react';
-import { ClientProfile } from '../types';
+import { ClientProfile, RoutineDay, WeightLog } from '../types';
+import { makeWeightLogId } from '../data/seedData';
 import { formatDateEs, getPaymentStatusLabel } from '../lib/utils';
 
 interface MembershipCardProps {
   client: ClientProfile;
   avatarUrl: string | null;
   onEditAvatar: () => void;
-  onChangeDni: () => void;
 }
 
 function getInitials(name: string): string {
@@ -27,7 +26,6 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
   client,
   avatarUrl,
   onEditAvatar,
-  onChangeDni,
 }) => {
   const statusStyles = {
     al_dia: {
@@ -122,48 +120,138 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
           </div>
         </div>
 
-        {/* Right: Structured Membership Card Details */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-5 lg:gap-7 pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10 shrink-0">
-          <div className="grid grid-cols-3 gap-5 sm:gap-7">
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-neutral-400">
-                DNI Socio
-              </p>
-              <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-semibold text-white">
-                {client.dni}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-neutral-400">
-                Vencimiento
-              </p>
-              <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-semibold text-white">
-                {formatDateEs(client.nextDueDate)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-neutral-400">
-                Estado
-              </p>
-              <p
-                className={`mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold border ${statusStyles.border} ${statusStyles.bg} ${statusStyles.text} whitespace-nowrap`}
-              >
-                <StatusIcon className="w-3.5 h-3.5 shrink-0" />
-                {getPaymentStatusLabel(client.paymentStatus)}
-              </p>
-            </div>
+        {/* Right: Structured Membership Card Details (Vencimiento on left, Estado on other side) */}
+        <div className="flex items-center justify-between sm:justify-end gap-8 sm:gap-10 pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10 shrink-0">
+          <div>
+            <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+              Vencimiento
+            </p>
+            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-semibold text-white">
+              {formatDateEs(client.nextDueDate)}
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={onChangeDni}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-white/20 text-xs font-medium text-neutral-200 hover:text-white hover:border-white/50 transition-colors whitespace-nowrap self-start sm:self-center"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Cerrar sesión
-          </button>
+          <div className="text-right">
+            <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+              Estado
+            </p>
+            <p
+              className={`mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold border ${statusStyles.border} ${statusStyles.bg} ${statusStyles.text} whitespace-nowrap`}
+            >
+              <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+              {getPaymentStatusLabel(client.paymentStatus)}
+            </p>
+          </div>
         </div>
       </div>
     </section>
   );
 };
+
+interface PlanProgressBarProps {
+  routines: RoutineDay[];
+  weightLogs: WeightLog[];
+}
+
+export const PlanProgressBar: React.FC<PlanProgressBarProps> = ({
+  routines,
+  weightLogs,
+}) => {
+  if (!routines || routines.length === 0) return null;
+
+  const completedKeys = new Set<string>();
+  for (const log of weightLogs) {
+    if (log.completed) {
+      completedKeys.add(log.id);
+      completedKeys.add(makeWeightLogId(log.dayCode, log.exerciseKey, log.weekLabel));
+    }
+  }
+
+  let totalRows = 0;
+  let completedRows = 0;
+  const weekTotals = new Map<string, { total: number; done: number }>();
+
+  for (const day of routines) {
+    for (const block of day.blocks) {
+      for (const ex of block.exercises) {
+        for (const w of ex.weeks) {
+          totalRows += 1;
+          const id = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+          const isDone = completedKeys.has(id);
+          if (isDone) completedRows += 1;
+
+          const curr = weekTotals.get(w.weekLabel) || { total: 0, done: 0 };
+          curr.total += 1;
+          if (isDone) curr.done += 1;
+          weekTotals.set(w.weekLabel, curr);
+        }
+      }
+    }
+  }
+
+  if (totalRows === 0) return null;
+
+  const pct = Math.min(100, Math.round((completedRows / totalRows) * 100));
+  const weekEntries = Array.from(weekTotals.entries())
+    .map(([label, stats]) => {
+      const match = label.trim().match(/^(?:SEMANA|S)\s*([1-9]\d*)$/i);
+      if (!match) return null;
+      return {
+        num: Number(match[1]),
+        short: `S${match[1]}`,
+        stats,
+      };
+    })
+    .filter((item): item is { num: number; short: string; stats: { total: number; done: number } } => Boolean(item))
+    .sort((a, b) => a.num - b.num);
+
+  return (
+    <section
+      aria-label="Progreso de la planificación"
+      className="no-print bg-[#111315] text-white border border-neutral-800 px-3.5 py-3 sm:px-5 sm:py-3.5 shadow-sm space-y-2"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-sheet italic font-extrabold uppercase tracking-wider text-xs sm:text-sm text-white">
+          Progreso de la rutina
+        </span>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {weekEntries.length > 0 && (
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              {weekEntries.map(({ short, stats }) => {
+                const allDone = stats.total > 0 && stats.done === stats.total;
+                const partial = stats.done > 0 && !allDone;
+                return (
+                  <span
+                    key={short}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-bold border ${
+                      allDone
+                        ? 'bg-[#16A34A] border-[#16A34A] text-white'
+                        : partial
+                        ? 'bg-[#16A34A]/20 border-[#16A34A]/50 text-emerald-300'
+                        : 'bg-white/5 border-white/10 text-neutral-400'
+                    }`}
+                  >
+                    {short}
+                    {allDone && <CheckCircle2 className="w-2.5 h-2.5" />}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          <span className="font-mono tabular-nums text-xs font-bold text-emerald-400">
+            {pct}%
+          </span>
+        </div>
+      </div>
+
+      <div className="h-2 w-full bg-neutral-800 rounded-full overflow-hidden">
+        <div
+          className="h-full bg-[#005cf8] rounded-full transition-all duration-300"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </section>
+  );
+};
+

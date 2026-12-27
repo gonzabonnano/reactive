@@ -32,6 +32,7 @@ import {
   onRequestPut as clientRoutinesPut,
 } from '../functions/api/clients/[dni]/routines';
 import {
+  onRequestDelete as clientWeightLogsDelete,
   onRequestPost as clientWeightLogsPost,
   onRequestPut as clientWeightLogsPut,
 } from '../functions/api/clients/[dni]/weight-logs';
@@ -223,7 +224,11 @@ async function handleApiRequest(
       env,
       ctx,
       { dni: weightLogsMatch[1] },
-      { PUT: clientWeightLogsPut, POST: clientWeightLogsPost },
+      {
+        PUT: clientWeightLogsPut,
+        POST: clientWeightLogsPost,
+        DELETE: clientWeightLogsDelete,
+      },
     );
   }
 

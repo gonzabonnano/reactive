@@ -172,7 +172,13 @@ export async function saveWeightLog(
   };
 
   const nextLogs = (() => {
-    const idx = allCurrentLogs.findIndex((item) => item.id === payload.id);
+    const idx = allCurrentLogs.findIndex(
+      (item) =>
+        item.id === payload.id ||
+        (item.dayCode === payload.dayCode &&
+          item.exerciseKey === payload.exerciseKey &&
+          item.weekLabel === payload.weekLabel),
+    );
     if (idx >= 0) {
       const copy = [...allCurrentLogs];
       copy[idx] = payload;
@@ -199,6 +205,25 @@ export async function saveWeightLog(
   }
 
   return nextLogs;
+}
+
+export async function clearClientWeightLogs(rawDni: string): Promise<void> {
+  const dni = cleanDni(rawDni);
+  if (!dni) return;
+  saveLocalLogs(dni, []);
+  if (dni.length < 6) return;
+  try {
+    await fetch(`/api/clients/${encodeURIComponent(dni)}/weight-logs`, {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch {
+    // Local cache is already cleared when offline or in demo mode
+  }
 }
 
 export async function listAllClients(): Promise<ClientProfile[]> {
@@ -365,8 +390,12 @@ export async function saveClientRoutineDaysToD1(
   dniRaw: string,
   days: RoutineDay[],
   clientHint?: ClientProfile,
+  resetWeights = false,
 ): Promise<boolean> {
   const dni = cleanDni(dniRaw);
+  if (resetWeights) {
+    saveLocalLogs(dni, []);
+  }
   const sanitizedDays = days.map((routine, idx) => {
     const dayCode = routine.dayCode.slice(0, 10);
     return {
@@ -390,7 +419,7 @@ export async function saveClientRoutineDaysToD1(
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
     },
-    body: JSON.stringify({ days: sanitizedDays, client: clientHint }),
+    body: JSON.stringify({ days: sanitizedDays, client: clientHint, resetWeights }),
   });
   if (!isJsonResponse(res)) return false;
   if (!res.ok) {
@@ -454,8 +483,12 @@ export async function saveClientPlanToD1(
   plan: SavedPlanRecord,
   makeActive: boolean,
   clientHint?: ClientProfile,
+  resetWeights = false,
 ): Promise<SavedPlanRecord[] | null> {
   const dni = cleanDni(rawDni);
+  if (resetWeights) {
+    saveLocalLogs(dni, []);
+  }
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
     method: 'PUT',
     cache: 'no-store',
@@ -463,7 +496,7 @@ export async function saveClientPlanToD1(
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
     },
-    body: JSON.stringify({ plan, makeActive, client: clientHint }),
+    body: JSON.stringify({ plan, makeActive, client: clientHint, resetWeights }),
   });
   if (!isJsonResponse(res)) return null;
   if (!res.ok) {
@@ -476,8 +509,12 @@ export async function saveClientPlanToD1(
 export async function activateClientPlanInD1(
   rawDni: string,
   planId: string,
+  resetWeights = false,
 ): Promise<SavedPlanRecord[] | null> {
   const dni = cleanDni(rawDni);
+  if (resetWeights) {
+    saveLocalLogs(dni, []);
+  }
   const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/plans`, {
     method: 'PUT',
     cache: 'no-store',
@@ -485,7 +522,7 @@ export async function activateClientPlanInD1(
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
     },
-    body: JSON.stringify({ activatePlanId: planId }),
+    body: JSON.stringify({ activatePlanId: planId, resetWeights }),
   });
   if (!isJsonResponse(res)) return null;
   if (!res.ok) {

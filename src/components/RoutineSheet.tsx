@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Eye, Flame, Play, Printer, TrendingUp, X } from 'lucide-react';
+import { Check, Eye, Play, Printer, TrendingUp, X } from 'lucide-react';
 import { makeWeightLogId } from '../data/seedData';
 import {
   buildDefaultCover,
@@ -17,6 +17,8 @@ interface RoutineSheetProps {
   cover?: PlanCoverData | null;
   activeDayCode: string;
   onSelectDay: (dayCode: string) => void;
+  selectedWeek?: string;
+  onSelectWeek?: (week: string) => void;
   weightLogs: WeightLog[];
   onSaveWeightRow: (log: WeightLog) => Promise<void>;
   onOpenExercise: (exercise: ExerciseItem, dayCode: string, accentHex: string) => void;
@@ -43,7 +45,13 @@ function findLog(
   weekLabel: string,
 ): WeightLog | undefined {
   const id = makeWeightLogId(dayCode, exerciseId, weekLabel);
-  return logs.find((l) => l.id === id);
+  return logs.find(
+    (l) =>
+      l.id === id ||
+      (l.dayCode === dayCode &&
+        l.exerciseKey === exerciseId &&
+        l.weekLabel === weekLabel),
+  );
 }
 
 interface DaySheetContentProps {
@@ -119,7 +127,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
     );
 
     await onSaveWeightRow({
-      id,
+      id: existing?.id || id,
       dni: client.dni,
       exerciseKey: ex.id,
       exerciseName: ex.name,
@@ -417,55 +425,69 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
 
 // ---------- Friendly On-Screen Interactive Routine View ----------
 
-const InteractiveDayView: React.FC<DaySheetContentProps> = ({
+interface InteractiveDayViewProps extends DaySheetContentProps {
+  selectedWeek: string;
+}
+
+const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
   client,
   day,
+  selectedWeek,
   weightLogs,
   onSaveWeightRow,
   onOpenExercise,
   savingKey,
-  lastSavedKey,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
-  const [selectedWeek, setSelectedWeek] = useState<string>('ALL');
-
-  const availableWeeks = useMemo(() => {
-    const set = new Set<string>();
-    for (const block of day.blocks) {
-      for (const ex of block.exercises) {
-        for (const w of ex.weeks) {
-          set.add(w.weekLabel);
-        }
-      }
-    }
-    return Array.from(set);
-  }, [day]);
+  const [manualOverrides, setManualOverrides] = useState<Record<string, boolean>>({});
+  const focusedLogIdRef = React.useRef<string | null>(null);
+  const autoSaveTimersRef = React.useRef<Record<string, number>>({});
 
   useEffect(() => {
-    setSelectedWeek('ALL');
+    setManualOverrides({});
   }, [day.id]);
 
   useEffect(() => {
-    const next: Record<string, RowDraft> = {};
-    for (const block of day.blocks) {
-      for (const ex of block.exercises) {
-        for (const w of ex.weeks) {
-          const id = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
-          const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
-          next[id] = {
-            kg1: existing?.kg1 || '',
-            kg2: existing?.kg2 || '',
-            kg3: existing?.kg3 || '',
-            kg4: existing?.kg4 || '',
-          };
+    return () => {
+      for (const id of Object.values(autoSaveTimersRef.current)) {
+        window.clearTimeout(id);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setDrafts((prev) => {
+      const next: Record<string, RowDraft> = {};
+      for (const block of day.blocks) {
+        for (const ex of block.exercises) {
+          for (const w of ex.weeks) {
+            const id = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+            if (focusedLogIdRef.current === id && prev[id]) {
+              next[id] = prev[id];
+            } else {
+              const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+              next[id] = {
+                kg1: existing?.kg1 || '',
+                kg2: existing?.kg2 || '',
+                kg3: existing?.kg3 || '',
+                kg4: existing?.kg4 || '',
+              };
+            }
+          }
         }
       }
-    }
-    setDrafts(next);
+      return next;
+    });
   }, [day, weightLogs]);
 
-  const updateDraftCell = (logId: string, field: keyof RowDraft, value: string) => {
+  const updateDraftCell = (logId: string, field: keyof RowDraft, value: string): string => {
     const sanitized = value.replace(/[^0-9.,]/g, '').slice(0, 6);
+    setManualOverrides((prev) => {
+      if (prev[logId] === undefined) return prev;
+      const copy = { ...prev };
+      delete copy[logId];
+      return copy;
+    });
     setDrafts((prev) => ({
       ...prev,
       [logId]: {
@@ -473,12 +495,21 @@ const InteractiveDayView: React.FC<DaySheetContentProps> = ({
         [field]: sanitized,
       },
     }));
+    return sanitized;
   };
 
-  const commitRow = async (ex: ExerciseItem, weekLabel: string) => {
+  const commitRow = async (
+    ex: ExerciseItem,
+    weekLabel: string,
+    overrideDraft?: RowDraft,
+  ) => {
     const id = makeWeightLogId(day.dayCode, ex.id, weekLabel);
+    if (autoSaveTimersRef.current[id]) {
+      window.clearTimeout(autoSaveTimersRef.current[id]);
+      delete autoSaveTimersRef.current[id];
+    }
     const existing = findLog(weightLogs, day.dayCode, ex.id, weekLabel);
-    const draft = drafts[id] || { kg1: '', kg2: '', kg3: '', kg4: '' };
+    const draft = overrideDraft || drafts[id] || { kg1: '', kg2: '', kg3: '', kg4: '' };
 
     const unchanged =
       (existing?.kg1 || '') === draft.kg1 &&
@@ -489,11 +520,11 @@ const InteractiveDayView: React.FC<DaySheetContentProps> = ({
     if (unchanged) return;
 
     const hasAnyWeight = [draft.kg1, draft.kg2, draft.kg3, draft.kg4].some(
-      (v) => parseNumericWeight(v) > 0,
+      (v) => v.trim().length > 0 && parseNumericWeight(v) >= 0,
     );
 
     await onSaveWeightRow({
-      id,
+      id: existing?.id || id,
       dni: client.dni,
       exerciseKey: ex.id,
       exerciseName: ex.name,
@@ -510,102 +541,98 @@ const InteractiveDayView: React.FC<DaySheetContentProps> = ({
     });
   };
 
-  const totalExercises = day.blocks.reduce((sum, b) => sum + b.exercises.length, 0);
+  const handleToggleWeekCheck = async (
+    ex: ExerciseItem,
+    weekLabel: string,
+    currentlyDone: boolean,
+  ) => {
+    const logId = makeWeightLogId(day.dayCode, ex.id, weekLabel);
+    if (autoSaveTimersRef.current[logId]) {
+      window.clearTimeout(autoSaveTimersRef.current[logId]);
+      delete autoSaveTimersRef.current[logId];
+    }
+    const nextDone = !currentlyDone;
+    setManualOverrides((prev) => ({ ...prev, [logId]: nextDone }));
+
+    const existing = findLog(weightLogs, day.dayCode, ex.id, weekLabel);
+    const draft = drafts[logId] || {
+      kg1: existing?.kg1 || '',
+      kg2: existing?.kg2 || '',
+      kg3: existing?.kg3 || '',
+      kg4: existing?.kg4 || '',
+    };
+
+    try {
+      await onSaveWeightRow({
+        id: existing?.id || logId,
+        dni: client.dni,
+        exerciseKey: ex.id,
+        exerciseName: ex.name,
+        dayCode: day.dayCode,
+        weekLabel,
+        kg1: draft.kg1,
+        kg2: draft.kg2,
+        kg3: draft.kg3,
+        kg4: draft.kg4,
+        completed: nextDone,
+        rpe: existing?.rpe || '',
+        notes: existing?.notes || '',
+        recordedAt: existing?.recordedAt || new Date().toISOString().split('T')[0],
+      });
+    } finally {
+      setManualOverrides((prev) => {
+        const copy = { ...prev };
+        delete copy[logId];
+        return copy;
+      });
+    }
+  };
+
+  const scheduleRowCommit = (
+    ex: ExerciseItem,
+    weekLabel: string,
+    logId: string,
+    field: keyof RowDraft,
+    nextVal: string,
+  ) => {
+    if (autoSaveTimersRef.current[logId]) {
+      window.clearTimeout(autoSaveTimersRef.current[logId]);
+    }
+    const baseDraft = drafts[logId] || { kg1: '', kg2: '', kg3: '', kg4: '' };
+    const nextDraft: RowDraft = { ...baseDraft, [field]: nextVal };
+    autoSaveTimersRef.current[logId] = window.setTimeout(() => {
+      void commitRow(ex, weekLabel, nextDraft);
+    }, 600);
+  };
 
   return (
     <div className="space-y-6">
-      {/* Friendly Day Overview Header */}
-      <section className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center bg-[#111315] px-4 py-1 -skew-x-6 rounded-sm">
-              <span className="font-sheet italic text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-white skew-x-6">
-                {day.title}
-              </span>
-            </div>
-            <span className="text-xs text-neutral-500">
-              {day.blocks.length} {day.blocks.length === 1 ? 'bloque' : 'bloques'} ·{' '}
-              {totalExercises} {totalExercises === 1 ? 'ejercicio' : 'ejercicios'}
-            </span>
-          </div>
-          <div>
-            <p className="text-sm font-medium text-[#111315]">
-              {day.focus}
-            </p>
-            <p className="text-xs text-neutral-500 mt-0.5">
-              {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
-            </p>
-          </div>
-        </div>
-
-        {/* Quick Week Focus Switcher */}
-        {availableWeeks.length > 1 && (
-          <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
-            <span className="text-[11px] font-medium text-neutral-500">
-              Ver semana
-            </span>
-            <div className="flex items-center gap-1 p-1 bg-[#F4F5F6] rounded-lg overflow-x-auto max-w-full">
-              <button
-                type="button"
-                onClick={() => setSelectedWeek('ALL')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  selectedWeek === 'ALL'
-                    ? 'bg-white text-[#111315] shadow-sm'
-                    : 'text-neutral-600 hover:text-[#111315]'
-                }`}
-              >
-                Todas
-              </button>
-              {availableWeeks.map((wLabel) => {
-                const shortLabel = wLabel.replace(/SEMANA\s*/i, 'S');
-                return (
-                  <button
-                    key={wLabel}
-                    type="button"
-                    onClick={() => setSelectedWeek(wLabel)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      selectedWeek === wLabel
-                        ? 'bg-[#005cf8] text-white shadow-sm'
-                        : 'text-neutral-600 hover:text-[#111315]'
-                    }`}
-                  >
-                    {shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Training Blocks as Friendly Cards */}
-      <div className="space-y-6">
+      {/* Training Blocks: Colored Block Header + Vertical Line Connector + Floating White Exercise Cards */}
+      <div className="space-y-7">
         {day.blocks.map((block) => (
-          <section
-            key={block.id}
-            className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-sm"
-          >
-            {/* Clean Colored Block Header Bar */}
-            <div
-              className="px-5 py-3.5 text-white flex items-center justify-between gap-3"
-              style={{ backgroundColor: block.colorHex }}
-            >
-              <div className="flex items-baseline gap-2.5">
-                <h3 className="font-sheet italic text-2xl sm:text-3xl font-extrabold uppercase tracking-wider leading-none">
-                  {block.label}
-                </h3>
-                <span className="text-xs font-medium text-white/85">
-                  {block.exercises.length}{' '}
-                  {block.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
-                </span>
-              </div>
-              <span className="text-[11px] font-medium text-white/80 hidden sm:inline">
-                Tocá un ejercicio para ver video e historial
+          <section key={block.id} className="space-y-3">
+            {/* Block Header Row: Colored Block Pill left + Exercise Count right */}
+            <div className="flex items-center justify-between gap-3 px-0.5">
+              <span
+                className="inline-flex items-center px-3 py-1 rounded-md text-white font-sheet italic text-lg sm:text-xl font-extrabold uppercase tracking-wider leading-none shadow-xs"
+                style={{ backgroundColor: block.colorHex }}
+              >
+                {block.label}
+              </span>
+              <span className="text-xs font-medium text-neutral-500">
+                {block.exercises.length}{' '}
+                {block.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
               </span>
             </div>
 
-            {/* Exercise Cards inside Block */}
-            <div className="divide-y divide-neutral-200">
+            {/* Exercises Stack with Continuous Colored Vertical Line & Week Checkmarks */}
+            <div className="relative pl-7 sm:pl-8 space-y-3.5">
+              <span
+                aria-hidden="true"
+                className="absolute left-[11px] top-6 bottom-8 w-[2px] rounded-full opacity-85"
+                style={{ backgroundColor: block.colorHex }}
+              />
+
               {block.exercises.map((ex) => {
                 const metricHeader = ex.metricHeader || 'RIR*';
                 const metricLabel =
@@ -628,147 +655,195 @@ const InteractiveDayView: React.FC<DaySheetContentProps> = ({
                   .reduce((max, n) => (n > max ? n : max), 0);
 
                 return (
-                  <div key={ex.id} className="p-4 sm:p-5 space-y-4">
-                    {/* Exercise Header Row */}
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="flex items-start gap-3.5 min-w-0">
-                        {/* Number badge matching block color */}
-                        <div
-                          className="w-10 h-10 rounded-lg flex items-center justify-center text-white font-sheet italic text-lg font-extrabold shrink-0"
-                          style={{ backgroundColor: block.colorHex }}
-                        >
-                          {ex.code}
-                        </div>
+                  <div key={ex.id} className="relative">
+                    {/* Exercise Connector Dot on the Vertical Line */}
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[22px] sm:-left-[26px] top-5 w-3 h-3 rounded-full border-2 border-[#F6F7F8] shadow-xs"
+                      style={{ backgroundColor: block.colorHex }}
+                    />
 
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-neutral-500">
+                    {/* Exercise Card */}
+                    <div className="bg-white border border-neutral-200 rounded-xl shadow-sm p-3.5 sm:p-4 space-y-3">
+                      {/* Exercise Header: Compact Top Metadata + Smaller Video Icon + Centered Full-Width Title & Cue */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                            <span
+                              className="inline-flex items-center justify-center px-2 py-0.5 rounded text-white font-sheet italic text-sm font-extrabold tracking-wide shrink-0"
+                              style={{ backgroundColor: block.colorHex }}
+                            >
+                              {ex.code}
+                            </span>
                             <span className="font-medium text-neutral-600">
                               {ex.categoryLabel}
                             </span>
                             {savedBestKg > 0 && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums text-[#111315] font-semibold">
-                                  PR {savedBestKg} kg
-                                </span>
-                              </>
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg border border-[#D4AF37] bg-[#FFFBEB] text-[#B45309] font-mono tabular-nums text-[11px] font-bold shrink-0">
+                                PR {savedBestKg} kg
+                              </span>
                             )}
                           </div>
+
+                          {/* Smaller Icon-only Video / Technique Button */}
                           <button
                             type="button"
                             onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
-                            className="mt-0.5 text-left text-base sm:text-lg font-bold text-[#111315] hover:text-[#005cf8] transition-colors leading-snug"
+                            aria-label={`Ver video e historial de ${ex.name}`}
+                            title="Ver video e historial"
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-neutral-200 bg-[#FAFAFA] hover:border-[#005cf8] hover:bg-[#EEF4FF] transition-colors shrink-0"
+                          >
+                            <Play
+                              className="w-3.5 h-3.5 fill-current"
+                              style={{ color: block.colorHex }}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="text-center px-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                            className="w-full text-center text-base sm:text-[17px] font-bold text-[#111315] hover:text-[#005cf8] transition-colors leading-snug"
                           >
                             {ex.name}
                           </button>
                           {ex.coachCue && (
-                            <p className="mt-1 text-xs sm:text-[13px] italic text-neutral-600 leading-relaxed max-w-2xl">
+                            <p className="mt-0.5 text-center text-xs sm:text-[13px] italic text-neutral-500 leading-relaxed max-w-2xl mx-auto">
                               {ex.coachCue}
                             </p>
                           )}
                         </div>
                       </div>
 
-                      {/* Friendly Video / Technique Button */}
-                      <button
-                        type="button"
-                        onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-neutral-300 bg-white text-xs font-semibold text-[#111315] hover:border-[#005cf8] hover:text-[#005cf8] transition-colors whitespace-nowrap shrink-0 min-h-[40px] self-start"
-                      >
-                        <Play
-                          className="w-3.5 h-3.5 fill-current"
-                          style={{ color: block.colorHex }}
-                        />
-                        <span>Video e historial</span>
-                      </button>
-                    </div>
+                      {/* Black Weekly Log Rows: SEMANA X + Compact Kg Inputs (no labels) + Prescription + Checkmark on Vertical Line */}
+                      <div className="space-y-2">
+                        {weeksToRender.map((w) => {
+                          const logId = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
+                          const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
+                          const rowDraft = drafts[logId] || {
+                            kg1: existing?.kg1 || '',
+                            kg2: existing?.kg2 || '',
+                            kg3: existing?.kg3 || '',
+                            kg4: existing?.kg4 || '',
+                          };
+                          const isSaving = savingKey === logId;
+                          const hasDraftNumbers = [
+                            rowDraft.kg1,
+                            rowDraft.kg2,
+                            rowDraft.kg3,
+                            rowDraft.kg4,
+                          ].some((v) => v.trim().length > 0);
+                          const savedDraftMatches =
+                            (existing?.kg1 || '') === rowDraft.kg1 &&
+                            (existing?.kg2 || '') === rowDraft.kg2 &&
+                            (existing?.kg3 || '') === rowDraft.kg3 &&
+                            (existing?.kg4 || '') === rowDraft.kg4;
+                          const isWeekDone =
+                            manualOverrides[logId] !== undefined
+                              ? manualOverrides[logId]
+                              : savedDraftMatches && existing !== undefined
+                              ? Boolean(existing.completed)
+                              : hasDraftNumbers;
 
-                    {/* Friendly Weekly Log Rows (No spreadsheet grid!) */}
-                    <div className="space-y-2.5">
-                      {weeksToRender.map((w) => {
-                        const logId = makeWeightLogId(day.dayCode, ex.id, w.weekLabel);
-                        const existing = findLog(weightLogs, day.dayCode, ex.id, w.weekLabel);
-                        const rowDraft = drafts[logId] || {
-                          kg1: existing?.kg1 || '',
-                          kg2: existing?.kg2 || '',
-                          kg3: existing?.kg3 || '',
-                          kg4: existing?.kg4 || '',
-                        };
-                        const isSaving = savingKey === logId;
-                        const isSaved = lastSavedKey === logId;
+                          return (
+                            <div
+                              key={w.weekLabel}
+                              className="relative rounded-xl bg-[#111315] text-white px-2.5 py-2 sm:px-3.5 sm:py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2 lg:gap-4"
+                            >
+                              {/* Week Completion Checkmark Button positioned directly ON the Block's Vertical Line */}
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleWeekCheck(ex, w.weekLabel, isWeekDone)}
+                                title={
+                                  isWeekDone
+                                    ? `${w.weekLabel}: completada (tocá para desmarcar)`
+                                    : `${w.weekLabel}: tocá para marcar como hecha`
+                                }
+                                aria-pressed={isWeekDone}
+                                aria-label={
+                                  isWeekDone
+                                    ? `Desmarcar ${w.weekLabel} de ${ex.name}`
+                                    : `Marcar ${w.weekLabel} de ${ex.name} como completada`
+                                }
+                                className={`absolute -left-[43px] sm:-left-[49px] top-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-200 z-10 cursor-pointer hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] ${
+                                  isWeekDone
+                                    ? 'bg-[#16A34A] border-[#F6F7F8] text-white shadow-sm'
+                                    : 'bg-white border-neutral-300 text-neutral-300 hover:border-[#16A34A] hover:text-[#16A34A]'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                              </button>
 
-                        return (
-                          <div
-                            key={w.weekLabel}
-                            className="rounded-lg bg-[#F7F8FA] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
-                          >
-                            {/* Week Label + Readable Prescription */}
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
-                              <div className="flex items-center gap-2 min-w-[92px]">
-                                <span className="font-sheet italic text-sm font-extrabold uppercase tracking-wider text-[#111315]">
-                                  {w.weekLabel}
-                                </span>
-                                {isSaved && (
-                                  <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#15803D]">
-                                    <Check className="w-3.5 h-3.5" />
-                                    Listo
+                              {/* SEMANA X + Compact White Kg Inputs right beside it */}
+                              <div className="flex items-center justify-between lg:justify-start gap-2 sm:gap-3 min-w-0">
+                                <div className="flex items-center gap-1 min-w-[64px] sm:min-w-[80px] shrink-0">
+                                  <span className="font-sheet italic text-[11px] sm:text-sm font-extrabold uppercase tracking-wider text-white whitespace-nowrap">
+                                    {w.weekLabel}
                                   </span>
-                                )}
-                                {isSaving && (
-                                  <span className="text-[11px] text-neutral-500">
-                                    Guardando...
-                                  </span>
-                                )}
+                                  {isSaving && (
+                                    <span className="text-[10px] text-neutral-400">
+                                      ...
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                                  {(['kg1', 'kg2', 'kg3', 'kg4'] as const).map((field, idx) => (
+                                    <input
+                                      key={field}
+                                      type="text"
+                                      inputMode="decimal"
+                                      aria-label={`${ex.name} ${w.weekLabel} Serie ${idx + 1} Kg`}
+                                      placeholder="—"
+                                      value={rowDraft[field]}
+                                      onFocus={() => {
+                                        focusedLogIdRef.current = logId;
+                                      }}
+                                      onChange={(e) => {
+                                        const sanitized = updateDraftCell(logId, field, e.target.value);
+                                        scheduleRowCommit(ex, w.weekLabel, logId, field, sanitized);
+                                      }}
+                                      onBlur={() => {
+                                        if (focusedLogIdRef.current === logId) {
+                                          focusedLogIdRef.current = null;
+                                        }
+                                        void commitRow(ex, w.weekLabel);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          (e.target as HTMLInputElement).blur();
+                                        }
+                                      }}
+                                      className="w-[38px] sm:w-12 h-7 sm:h-8 rounded border border-white/25 bg-white text-center font-mono tabular-nums text-[11px] sm:text-xs font-bold text-[#111315] placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#005cf8] transition-shadow"
+                                    />
+                                  ))}
+                                </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] text-neutral-700 font-mono tabular-nums">
+                              {/* Exact Series, Reps, Rest & RIR Prescription */}
+                              <div className="flex flex-wrap items-center gap-x-2 text-[11px] sm:text-[13px] text-neutral-300 font-mono tabular-nums">
                                 <span>
-                                  <strong className="text-[#111315]">{w.sets}</strong> series
+                                  <strong className="text-white">{w.sets}</strong> series
                                 </span>
-                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span className="text-neutral-600" aria-hidden="true">·</span>
                                 <span>
-                                  <strong className="text-[#111315]">{w.reps}</strong> reps
+                                  <strong className="text-white">{w.reps}</strong> reps
                                 </span>
-                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span className="text-neutral-600" aria-hidden="true">·</span>
                                 <span>
-                                  pausa <strong className="text-[#111315]">{w.rest}</strong>
+                                  <strong className="text-white">{w.rest}</strong>
                                 </span>
-                                <span className="text-neutral-300" aria-hidden="true">·</span>
+                                <span className="text-neutral-600" aria-hidden="true">·</span>
                                 <span>
                                   {metricLabel}{' '}
-                                  <strong className="text-[#111315]">{w.rirOrPct || '—'}</strong>
+                                  <strong className="text-white">{w.rirOrPct || '—'}</strong>
                                 </span>
                               </div>
                             </div>
-
-                            {/* Finger-friendly Kg 1–4 Inputs */}
-                            <div className="grid grid-cols-4 gap-2 w-full lg:w-[300px] shrink-0">
-                              {(['kg1', 'kg2', 'kg3', 'kg4'] as const).map((field, idx) => (
-                                <label key={field} className="block">
-                                  <span className="block text-[10px] font-medium text-neutral-500 mb-0.5 text-center">
-                                    Kg {idx + 1}
-                                  </span>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    aria-label={`${ex.name} ${w.weekLabel} Kg ${idx + 1}`}
-                                    placeholder="—"
-                                    value={rowDraft[field]}
-                                    onChange={(e) => updateDraftCell(logId, field, e.target.value)}
-                                    onBlur={() => commitRow(ex, w.weekLabel)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        (e.target as HTMLInputElement).blur();
-                                      }
-                                    }}
-                                    className="w-full h-10 rounded-md border border-neutral-300 bg-white text-center font-mono tabular-nums text-sm font-semibold text-[#111315] placeholder:text-neutral-300 focus:outline-none focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/15 transition-colors"
-                                  />
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 );
@@ -795,12 +870,12 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   cover: coverProp,
   activeDayCode,
   onSelectDay,
+  selectedWeek = 'ALL',
   weightLogs,
   onSaveWeightRow,
   onOpenExercise,
   printScope,
   onChangePrintScope,
-  onTriggerPrint,
   showPdfPreview = false,
   onClosePdfPreview,
   savingKey,
@@ -855,102 +930,8 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   }
 
   return (
-    <div className="space-y-5 print:space-y-0">
-      {/* Stacked Toolbar: PREPARACIÓN PARA EL MOVIMIENTO above, Día A / B / C below */}
-      <div className="no-print bg-white border border-neutral-200 p-3.5 sm:p-4 space-y-3">
-        {/* Top Row: PREPARACIÓN PARA EL MOVIMIENTO tab */}
-        <button
-          type="button"
-          onClick={() => onSelectDay('CARATULA')}
-          className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 font-sheet italic text-base sm:text-lg font-extrabold uppercase tracking-wider transition-colors min-h-[44px] ${
-            isCoverActive
-              ? 'bg-[#005cf8] text-white'
-              : 'bg-[#EEF4FF] text-[#005cf8] border border-[#005cf8]/30 hover:bg-[#DDE9FF]'
-          }`}
-        >
-          <Flame className="w-4 h-4 shrink-0" />
-          PREPARACIÓN PARA EL MOVIMIENTO
-        </button>
-
-        {/* Bottom Row: Day tabs (A, B, C...) + Print controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-            {routines.map((day) => {
-              const isActive = !isCoverActive && day.dayCode === activeDay?.dayCode;
-              return (
-                <button
-                  key={day.id}
-                  type="button"
-                  onClick={() => onSelectDay(day.dayCode)}
-                  className={`px-4 py-2 font-sheet italic text-base font-extrabold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
-                    isActive
-                      ? 'bg-[#111315] text-white'
-                      : 'bg-[#F4F5F6] text-neutral-700 hover:bg-neutral-200'
-                  }`}
-                >
-                  {day.title}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center bg-[#F4F5F6] p-0.5">
-              <button
-                type="button"
-                onClick={() => onChangePrintScope('day')}
-                className={`px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  printScope === 'day'
-                    ? 'bg-white text-[#111315] shadow-sm'
-                    : 'text-neutral-600 hover:text-[#111315]'
-                }`}
-              >
-                Este día
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangePrintScope('all')}
-                className={`px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  printScope === 'all'
-                    ? 'bg-white text-[#111315] shadow-sm'
-                    : 'text-neutral-600 hover:text-[#111315]'
-                }`}
-              >
-                Semana completa
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={onTriggerPrint}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#111315] text-white text-xs font-semibold hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Imprimir PDF
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Quiet usage guidance */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 px-1">
-        {isCoverActive ? (
-          <span>
-            La <strong className="text-neutral-700">Preparación para el movimiento</strong> se realiza antes de cada sesión. Al imprimir{' '}
-            <strong className="text-neutral-700">Semana completa</strong> en PDF se agrega automáticamente la carátula con tu ficha.
-          </span>
-        ) : (
-          <>
-            <span>
-              Completá tus kilos en <strong className="text-neutral-700">Kg 1–4</strong>: se guardan automáticamente al salir de cada celda.
-            </span>
-            <span>
-              Tocá cualquier ejercicio para ver el <strong className="text-neutral-700">video técnico</strong> y tu historial.
-            </span>
-          </>
-        )}
-      </div>
-
-      {/* Interactive On-Screen Sheet (Friendly App Cards) */}
+    <div className="space-y-4 print:space-y-0">
+      {/* Interactive On-Screen Sheet */}
       <div className="no-print">
         {isCoverActive ? (
           <PlanCoverSheet
@@ -967,6 +948,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
             <InteractiveDayView
               client={client}
               day={activeDay}
+              selectedWeek={selectedWeek}
               weightLogs={weightLogs}
               onSaveWeightRow={onSaveWeightRow}
               onOpenExercise={onOpenExercise}

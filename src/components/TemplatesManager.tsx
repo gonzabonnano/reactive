@@ -12,9 +12,11 @@ import {
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   buildDefaultCover,
+  cloneRoutineDaysFresh,
   saveTemplateFolders,
 } from '../lib/adminStore';
 import {
+  clearClientWeightLogs,
   saveClientPlanToD1,
   saveClientRoutineDaysToD1,
 } from '../lib/gymService';
@@ -99,11 +101,7 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
       id: `tpl_${Date.now().toString(36)}`,
       name: newTplName.trim(),
       monthLabel: newTplMonth.trim() || `Mes ${activeFolder.templates.length + 1}`,
-      days: JSON.parse(JSON.stringify(baseDays)).map((d: RoutineDay) => ({
-        ...d,
-        dni: 'template',
-        planLabel: newTplName.trim().toUpperCase(),
-      })),
+      days: cloneRoutineDaysFresh(baseDays, 'template', newTplName.trim().toUpperCase()),
       cover: fallbackClient
         ? buildDefaultCover(fallbackClient)
         : {
@@ -161,13 +159,10 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
     for (let revIdx = 0; revIdx < reversed.length; revIdx += 1) {
       const tpl = reversed[revIdx];
       const isFirstMonth = revIdx === reversed.length - 1;
-      const clonedDays: RoutineDay[] = JSON.parse(JSON.stringify(tpl.days)).map(
-        (d: RoutineDay) => ({
-          ...d,
-          id: `day_${target.dni}_${d.dayCode}`,
-          dni: target.dni,
-          planLabel: `${tpl.name.toUpperCase()} - ${target.fullName.toUpperCase()}`,
-        }),
+      const clonedDays: RoutineDay[] = cloneRoutineDaysFresh(
+        tpl.days,
+        target.dni,
+        `${tpl.name.toUpperCase()} - ${target.fullName.toUpperCase()}`,
       );
       const record: SavedPlanRecord = {
         id: `plan_${target.dni}_${Date.now().toString(36)}_${revIdx}`,
@@ -178,15 +173,16 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
         days: clonedDays,
         cover: { ...JSON.parse(JSON.stringify(tpl.cover)), dni: target.dni },
       };
-      await saveClientPlanToD1(target.dni, record, isFirstMonth, target);
+      await saveClientPlanToD1(target.dni, record, isFirstMonth, target, isFirstMonth);
       if (isFirstMonth) {
         activeDays = clonedDays;
       }
     }
 
     if (activeDays.length > 0) {
-      await saveClientRoutineDaysToD1(target.dni, activeDays, target).catch(() => false);
+      await saveClientRoutineDaysToD1(target.dni, activeDays, target, true).catch(() => false);
     }
+    await clearClientWeightLogs(target.dni);
 
     const msg =
       assignPayload.templates.length > 1
