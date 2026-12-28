@@ -73,10 +73,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F5F2] text-[#141615] flex flex-col">
+    <div className="min-h-screen bg-[#0A0A0C] text-[#141615] flex flex-col">
       {/* Floating Menu Bar: transparent at top, dark blurred as soon as user scrolls */}
       <header
-        className={`fixed top-0 left-0 right-0 z-30 transition-colors duration-300 border-b ${
+        className={`fixed top-0 left-0 right-0 z-30 pt-safe transition-colors duration-300 border-b ${
           scrolled
             ? 'bg-[#0A0A0C]/95 backdrop-blur-md border-white/10'
             : 'bg-transparent border-transparent'
@@ -238,17 +238,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={onGoToStudentPlan}
-                  className="inline-flex items-center gap-2 px-7 py-4 bg-[#005cf8] text-white text-sm font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap shadow-lg"
+                  className="inline-flex items-center gap-2 px-7 py-4 bg-transparent border border-[#005cf8] text-white text-sm font-semibold hover:bg-[#005cf8]/15 transition-colors whitespace-nowrap"
                 >
                   Ir a mi plan de entrenamiento
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
-
-              <p className="mt-10 text-xs sm:text-sm font-medium text-neutral-200 flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-[#FF3B1F] shrink-0" />
-                <span>Dean Funes 12, Mar del Plata</span>
-              </p>
             </div>
           </div>
         </section>
@@ -532,13 +527,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </main>
 
       {/* Quiet Black Footer matching Navbar brand */}
-      <footer className="bg-[#0A0A0C] border-t border-white/10 py-8">
+      <footer className="bg-[#0A0A0C] border-t border-white/10 py-8 pb-safe">
         <div className="max-w-6xl mx-auto px-5 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-400">
-          <img
-            src="/assets/brand/reactive_logo_white.png"
-            alt="REACTIVE Club de Entrenamiento"
-            className="h-5 sm:h-6 w-auto object-contain"
-          />
+          <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-5">
+            <img
+              src="/assets/brand/reactive_logo_white.png"
+              alt="REACTIVE Club de Entrenamiento"
+              className="h-5 sm:h-6 w-auto object-contain"
+            />
+            <span className="inline-flex items-center gap-1.5 text-neutral-200 font-medium">
+              <MapPin className="w-3.5 h-3.5 text-[#FF3B1F] shrink-0" />
+              Dean Funes 12, Mar del Plata
+            </span>
+          </div>
           <div className="flex items-center gap-6">
             <a href="#proceso" className="hover:text-white transition-colors">Proceso</a>
             <a href="#servicios" className="hover:text-white transition-colors">Servicios</a>
