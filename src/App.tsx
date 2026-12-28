@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
-  ClipboardList,
+  ChevronRight,
   CreditCard,
   Flame,
   Home,
@@ -10,10 +11,12 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AvatarCropModal } from './components/AvatarCropModal';
+import { BodyCompositionView } from './components/BodyCompositionView';
 import { CoachPanel } from './components/CoachPanel';
 import { DniLogin } from './components/DniLogin';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExerciseModal } from './components/ExerciseModal';
+import { KettlebellIcon } from './components/KettlebellIcon';
 import { LandingPage } from './components/LandingPage';
 import { MembershipCard, PlanProgressBar } from './components/MembershipCard';
 import { PaymentsView } from './components/PaymentsView';
@@ -61,7 +64,13 @@ interface PersistedNavState {
 }
 
 function isValidAppTab(val: string | null | undefined): val is AppTab {
-  return val === 'inicio' || val === 'rutina' || val === 'pagos' || val === 'progreso';
+  return (
+    val === 'inicio' ||
+    val === 'rutina' ||
+    val === 'pagos' ||
+    val === 'progreso' ||
+    val === 'composicion'
+  );
 }
 
 function loadInitialNavState(): PersistedNavState {
@@ -630,7 +639,6 @@ function AppContent() {
         <StudentHomeView
           attendanceLogs={attendanceLogs}
           routines={routines}
-          activeDayCode={activeDayCode}
           savingDate={savingAttendanceDate}
           onMarkDate={handleMarkAttendance}
           onUnmarkDate={handleUnmarkAttendance}
@@ -656,13 +664,73 @@ function AppContent() {
           </div>
         )}
 
-        {/* Student Home ("Casita"): Membership Card ONLY below top calendar */}
+        {/* Student Home ("Casita"): Membership Card + Quick Menu Grid */}
         {activeTab === 'inicio' && (
-          <MembershipCard
-            client={client}
-            avatarUrl={avatarUrl}
-            onEditAvatar={() => setShowAvatarModal(true)}
-          />
+          <div className="space-y-5">
+            <MembershipCard
+              client={client}
+              avatarUrl={avatarUrl}
+              onEditAvatar={() => setShowAvatarModal(true)}
+            />
+
+            <section aria-label="Accesos rápidos del socio" className="no-print space-y-2.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {(
+                  [
+                    {
+                      id: 'rutina',
+                      label: 'RUTINA',
+                      subtitle: 'Planificación diaria',
+                      icon: KettlebellIcon,
+                    },
+                    {
+                      id: 'progreso',
+                      label: 'PROGRESOS',
+                      subtitle: 'Cargas y récords',
+                      icon: TrendingUp,
+                    },
+                    {
+                      id: 'composicion',
+                      label: 'COMPOSICIÓN CORPORAL',
+                      subtitle: 'Peso y antropometría',
+                      icon: Activity,
+                    },
+                    {
+                      id: 'pagos',
+                      label: 'PAGOS',
+                      subtitle: 'Cuotas y vencimientos',
+                      icon: CreditCard,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className="group text-left bg-[#0A0A0C] hover:bg-[#12151B] text-white border border-white/10 hover:border-[#005cf8]/70 rounded-[5px] p-4 transition-colors shadow-sm flex flex-col justify-between gap-3 min-h-[104px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="w-9 h-9 rounded-[5px] bg-[#005cf8]/15 border border-[#005cf8]/40 flex items-center justify-center text-[#6EA8FF] group-hover:bg-[#005cf8] group-hover:text-white group-hover:border-[#005cf8] transition-colors shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-white transition-colors shrink-0" />
+                      </div>
+                      <div>
+                        <p className="font-sheet italic font-extrabold uppercase tracking-wider text-sm sm:text-base text-white leading-tight">
+                          {item.label}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-neutral-400 leading-snug">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
         )}
 
         {/* Active View: Rutina (with Progress Bar scoped only to Rutina) */}
@@ -707,6 +775,14 @@ function AppContent() {
           <ProgressView routines={routines} weightLogs={weightLogs} />
         )}
 
+        {activeTab === 'composicion' && (
+          <BodyCompositionView
+            client={client}
+            cover={clientCover}
+            onBackToHome={() => setActiveTab('inicio')}
+          />
+        )}
+
       </main>
 
       {/* Black Bottom Navigation Bar with distinct top separator border */}
@@ -722,7 +798,7 @@ function AppContent() {
           {(
             [
               { id: 'inicio', label: 'Inicio', icon: Home },
-              { id: 'rutina', label: 'Rutina', icon: ClipboardList },
+              { id: 'rutina', label: 'Rutina', icon: KettlebellIcon },
               { id: 'pagos', label: 'Pagos', icon: CreditCard },
               { id: 'progreso', label: 'Progreso', icon: TrendingUp },
             ] as const

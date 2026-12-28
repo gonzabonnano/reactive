@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
   Clock,
+  X,
 } from 'lucide-react';
 import { ClientProfile, RoutineDay, WeightLog } from '../types';
 import { makeWeightLogId } from '../data/seedData';
 import { formatDateEs, getPaymentStatusLabel } from '../lib/utils';
+import { MemberQrCode } from './MemberQrCode';
 
 interface MembershipCardProps {
   client: ClientProfile;
@@ -27,6 +29,19 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
   avatarUrl,
   onEditAvatar,
 }) => {
+  const [qrExpanded, setQrExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!qrExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQrExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qrExpanded]);
+
+  const qrPayload = `REACTIVE:${client.dni}`;
+
   const statusStyles = {
     al_dia: {
       icon: CheckCircle2,
@@ -51,99 +66,188 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
   const StatusIcon = statusStyles.icon;
 
   return (
-    <section
-      aria-label="Tarjeta de membresía del alumno"
-      className="no-print relative overflow-hidden bg-[#0A0A0C] text-white border border-white/10 shadow-lg"
-    >
-      {/* Subtle architectural diagonal highlight + brand stripe */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-16 -top-16 w-72 h-72 rounded-full bg-[#005cf8]/18 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="h-1 w-full bg-gradient-to-r from-[#005cf8] via-[#4E744B] to-[#C2184C]"
-      />
+    <>
+      <section
+        aria-label="Tarjeta de membresía del alumno"
+        className="no-print relative overflow-hidden rounded-[5px] bg-[#0A0A0C] text-white border border-white/10 shadow-lg"
+      >
+        {/* Subtle architectural diagonal highlight + brand stripe */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-16 w-72 h-72 rounded-full bg-[#005cf8]/18 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="h-1 w-full bg-gradient-to-r from-[#005cf8] via-[#4E744B] to-[#C2184C]"
+        />
 
-      <div className="relative z-10 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        {/* Left: Circular Editable Avatar + Member Name & Plan */}
-        <div className="flex items-center gap-4 sm:gap-5 min-w-0">
-          <button
-            type="button"
-            onClick={onEditAvatar}
-            aria-label="Subir o ajustar foto de perfil"
-            title="Subir o ajustar foto de perfil"
-            className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-full shrink-0 overflow-hidden bg-[#1A1D22] border-2 border-white/25 hover:border-[#005cf8] transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
-          >
-            {avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt={client.fullName}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <span className="font-sheet italic text-2xl sm:text-3xl font-extrabold text-white tracking-wider">
-                {getInitials(client.fullName)}
-              </span>
-            )}
-            <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex flex-col items-center justify-center text-[10px] font-medium text-white">
-              <Camera className="w-4 h-4 mb-0.5" />
-              Foto
-            </span>
-          </button>
-
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <img
-                src="/assets/brand/reactive_logo_white.png"
-                alt="REACTIVE"
-                className="h-3.5 w-auto object-contain opacity-90"
-              />
-              <span className="text-[11px] font-mono tracking-widest uppercase text-neutral-400">
-                Credencial Socio
-              </span>
-            </div>
-
-            <h1 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
-              {client.fullName}
-            </h1>
-            <p className="mt-0.5 text-xs sm:text-sm text-neutral-300 truncate">
-              {client.planName}
-            </p>
+        <div className="relative z-10 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          {/* Left: Circular Editable Avatar + Member Name & Plan */}
+          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
             <button
               type="button"
               onClick={onEditAvatar}
-              className="mt-1.5 text-[11px] font-medium text-[#6EA8FF] hover:text-white transition-colors"
+              aria-label="Subir o ajustar foto de perfil"
+              title="Subir o ajustar foto de perfil"
+              className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-full shrink-0 overflow-hidden bg-[#1A1D22] border-2 border-white/25 hover:border-[#005cf8] transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
             >
-              {avatarUrl ? 'Ajustar o cambiar foto' : 'Subir foto de perfil'}
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={client.fullName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="font-sheet italic text-2xl sm:text-3xl font-extrabold text-white tracking-wider">
+                  {getInitials(client.fullName)}
+                </span>
+              )}
+              <span className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex flex-col items-center justify-center text-[10px] font-medium text-white">
+                <Camera className="w-4 h-4 mb-0.5" />
+                Foto
+              </span>
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <img
+                  src="/assets/brand/reactive_logo_white.png"
+                  alt="REACTIVE"
+                  className="h-3.5 w-auto object-contain opacity-90"
+                />
+                <span className="text-[11px] font-mono tracking-widest uppercase text-neutral-400">
+                  Credencial Socio
+                </span>
+              </div>
+
+              <h1 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight text-white truncate">
+                {client.fullName}
+              </h1>
+              <p className="mt-0.5 text-xs sm:text-sm text-neutral-300 truncate">
+                {client.planName}
+              </p>
+              <button
+                type="button"
+                onClick={onEditAvatar}
+                className="mt-1.5 text-[11px] font-medium text-[#6EA8FF] hover:text-white transition-colors"
+              >
+                {avatarUrl ? 'Ajustar o cambiar foto' : 'Subir foto de perfil'}
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Structured Membership Card Details + Small Clickable QR */}
+          <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-8 pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10 shrink-0">
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                Vencimiento
+              </p>
+              <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-semibold text-white">
+                {formatDateEs(client.nextDueDate)}
+              </p>
+            </div>
+
+            <div className="text-right">
+              <p className="text-[10px] uppercase tracking-wider text-neutral-400">
+                Estado
+              </p>
+              <p
+                className={`mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold border ${statusStyles.border} ${statusStyles.bg} ${statusStyles.text} whitespace-nowrap`}
+              >
+                <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                {getPaymentStatusLabel(client.paymentStatus)}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setQrExpanded(true)}
+              aria-label="Ampliar código QR de acceso"
+              title="Tocá para ampliar tu QR"
+              className="group p-1 bg-white rounded-[5px] border border-white/25 hover:border-[#005cf8] hover:scale-105 transition-all shrink-0 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+            >
+              <MemberQrCode value={qrPayload} size="sm" />
             </button>
           </div>
         </div>
+      </section>
 
-        {/* Right: Structured Membership Card Details (Vencimiento on left, Estado on other side) */}
-        <div className="flex items-center justify-between sm:justify-end gap-8 sm:gap-10 pt-4 lg:pt-0 border-t lg:border-t-0 border-white/10 shrink-0">
-          <div>
-            <p className="text-[10px] uppercase tracking-wider text-neutral-400">
-              Vencimiento
-            </p>
-            <p className="mt-0.5 font-mono tabular-nums text-sm sm:text-base font-semibold text-white">
-              {formatDateEs(client.nextDueDate)}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-[10px] uppercase tracking-wider text-neutral-400">
-              Estado
-            </p>
-            <p
-              className={`mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold border ${statusStyles.border} ${statusStyles.bg} ${statusStyles.text} whitespace-nowrap`}
-            >
-              <StatusIcon className="w-3.5 h-3.5 shrink-0" />
-              {getPaymentStatusLabel(client.paymentStatus)}
-            </p>
+      {/* Enlarged QR Modal for Gym Check-in Scanning */}
+      {qrExpanded && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Código QR ampliado de credencial"
+          className="no-print fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setQrExpanded(false)}
+        >
+          <div
+            className="relative w-full max-w-sm bg-[#0A0A0C] text-white border border-white/15 rounded-[5px] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              aria-hidden="true"
+              className="h-1 w-full bg-gradient-to-r from-[#005cf8] via-[#4E744B] to-[#C2184C]"
+            />
+
+            <header className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src="/assets/brand/reactive_logo_white.png"
+                  alt="REACTIVE"
+                  className="h-4 w-auto object-contain"
+                />
+                <span className="text-[11px] font-mono uppercase tracking-widest text-neutral-400">
+                  Check-in QR
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrExpanded(false)}
+                aria-label="Cerrar código QR"
+                className="min-w-[40px] min-h-[40px] -mr-2 inline-flex items-center justify-center text-neutral-400 hover:text-white transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </header>
+
+            <div className="p-6 flex flex-col items-center text-center space-y-5">
+              <div className="p-4 bg-white rounded-[5px] shadow-lg">
+                <MemberQrCode value={qrPayload} size="lg" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-bold text-white">{client.fullName}</h2>
+                <p className="text-xs text-neutral-400">{client.planName}</p>
+                <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold border ${statusStyles.border} ${statusStyles.bg} ${statusStyles.text}`}
+                  >
+                    <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                    {getPaymentStatusLabel(client.paymentStatus)}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-neutral-300">
+                    Vence {formatDateEs(client.nextDueDate)}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-neutral-500 leading-relaxed max-w-xs">
+                Mostrá este código en recepción o en el lector de coaches para validar tu ingreso.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setQrExpanded(false)}
+                className="w-full min-h-[44px] rounded-[5px] bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
+      )}
+    </>
   );
 };
 

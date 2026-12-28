@@ -141,7 +141,7 @@ export interface AttendanceRecord {
   updatedAt?: string;
 }
 
-export type AppTab = 'inicio' | 'rutina' | 'pagos' | 'progreso' | 'coach';
+export type AppTab = 'inicio' | 'rutina' | 'pagos' | 'progreso' | 'composicion' | 'coach';
 
 export interface CoachAccount {
   id: string;

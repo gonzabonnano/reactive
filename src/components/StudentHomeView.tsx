@@ -12,7 +12,6 @@ import { StreakCalendarModal } from './StreakCalendarModal';
 interface StudentHomeViewProps {
   attendanceLogs: AttendanceRecord[];
   routines: RoutineDay[];
-  activeDayCode?: string;
   savingDate: string | null;
   onMarkDate: (
     date: string,
@@ -24,7 +23,6 @@ interface StudentHomeViewProps {
 export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   attendanceLogs,
   routines,
-  activeDayCode,
   savingDate,
   onMarkDate,
   onUnmarkDate,
@@ -47,34 +45,10 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
     [attendanceLogs],
   );
 
-  const todayRecord = useMemo(
-    () => attendanceLogs.find((r) => r.date === todayIso),
-    [attendanceLogs, todayIso],
-  );
-
-  const activeRoutine = useMemo(
-    () => routines.find((d) => d.dayCode === activeDayCode) || routines[0],
-    [routines, activeDayCode],
-  );
-
   const openCalendar = (focusDate?: string) => {
     setCalendarInitialDate(focusDate || todayIso);
     setCalendarOpen(true);
   };
-
-  const handleToggleToday = async () => {
-    if (todayRecord) {
-      await onUnmarkDate(todayIso);
-    } else {
-      await onMarkDate(todayIso, {
-        dayCode: activeRoutine?.dayCode,
-        dayTitle: activeRoutine?.title,
-        source: 'manual',
-      });
-    }
-  };
-
-  const isSavingToday = savingDate === todayIso;
 
   return (
     <>
@@ -93,43 +67,23 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
         />
 
         <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-3.5 pb-4 sm:py-5 space-y-4">
-          {/* Top Brand + Quick Calendar & Today Check-in Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Top Brand + Calendario Button */}
+          <div className="flex items-center justify-between gap-3">
             <img
               src="/assets/brand/reactive_logo_white.png"
               alt="REACTIVE Club de Entrenamiento"
               className="h-5 sm:h-6 w-auto object-contain"
             />
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={isSavingToday}
-                onClick={() => void handleToggleToday()}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  todayRecord
-                    ? 'bg-emerald-500/15 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'bg-[#005cf8] hover:bg-[#004ad1] text-white shadow-sm'
-                }`}
-              >
-                <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
-                {isSavingToday
-                  ? 'Guardando...'
-                  : todayRecord
-                  ? 'Hoy cumplido'
-                  : 'Marcar hoy'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openCalendar(todayIso)}
-                className="min-h-[38px] inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 hover:text-white transition-colors whitespace-nowrap"
-              >
-                <CalendarDays className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                <span>Calendario</span>
-                <ChevronRight className="w-3.5 h-3.5 text-neutral-400" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => openCalendar(todayIso)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <CalendarDays className="w-3.5 h-3.5 text-[#6EA8FF]" />
+              <span>Calendario</span>
+              <ChevronRight className="w-3.5 h-3.5 text-neutral-400" />
+            </button>
           </div>
 
           {/* Streak Counter + Unboxed 7-Day Row flowing right alongside it */}
