@@ -12,6 +12,12 @@ import {
   onRequestPut as clientPut,
 } from '../functions/api/clients/[dni]';
 import {
+  onRequestDelete as clientAttendanceDelete,
+  onRequestGet as clientAttendanceGet,
+  onRequestPost as clientAttendancePost,
+  onRequestPut as clientAttendancePut,
+} from '../functions/api/clients/[dni]/attendance';
+import {
   onRequestGet as contactGet,
   onRequestPut as contactPut,
 } from '../functions/api/clients/[dni]/contact';
@@ -214,6 +220,22 @@ async function handleApiRequest(
       ctx,
       { dni: routinesMatch[1] },
       { PUT: clientRoutinesPut, POST: clientRoutinesPost },
+    );
+  }
+
+  const attendanceMatch = path.match(/^\/api\/clients\/([^/]+)\/attendance$/);
+  if (attendanceMatch) {
+    return dispatchMethod(
+      request,
+      env,
+      ctx,
+      { dni: attendanceMatch[1] },
+      {
+        GET: clientAttendanceGet,
+        PUT: clientAttendancePut,
+        POST: clientAttendancePost,
+        DELETE: clientAttendanceDelete,
+      },
     );
   }
 

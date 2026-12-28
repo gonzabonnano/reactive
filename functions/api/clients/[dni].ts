@@ -1,4 +1,5 @@
 import {
+  AttendanceRow,
   ClientPlanRow,
   ClientRow,
   Env,
@@ -9,6 +10,7 @@ import {
   cleanDni,
   ensureSchema,
   jsonResponse,
+  mapAttendanceRow,
   mapClientPlanRow,
   mapClientRow,
   mapPaymentRow,
@@ -35,7 +37,7 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       return jsonResponse({ error: 'Alumno no encontrado.' }, 404);
     }
 
-    const [paymentsRes, routinesRes, logsRes, plansRes] = await Promise.all([
+    const [paymentsRes, routinesRes, logsRes, plansRes, attendanceRes] = await Promise.all([
       env.DB.prepare('SELECT * FROM payments WHERE dni = ? ORDER BY due_date DESC LIMIT 40')
         .bind(dni)
         .all<PaymentRow>(),
@@ -53,7 +55,86 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       )
         .bind(dni)
         .all<ClientPlanRow>(),
+      env.DB.prepare(
+        'SELECT * FROM attendance_logs WHERE dni = ? ORDER BY trained_date DESC LIMIT 500',
+      )
+        .bind(dni)
+        .all<AttendanceRow>(),
     ]);
+
+    let attendanceRows = attendanceRes.results;
+
+    if (!clientRow.attendance_seeded && attendanceRows.length === 0) {
+      const now = new Date().toISOString();
+      const backfillEntries: Array<{
+        date: string;
+        dayCode: string;
+        dayTitle: string;
+      }> = [];
+
+      if (dni === '40123456') {
+        backfillEntries.push(
+          { date: '2026-12-25', dayCode: 'C', dayTitle: 'DÍA "C"' },
+          { date: '2026-12-23', dayCode: 'B', dayTitle: 'DÍA "B"' },
+          { date: '2026-12-21', dayCode: 'A', dayTitle: 'DÍA "A"' },
+          { date: '2026-12-18', dayCode: 'C', dayTitle: 'DÍA "C"' },
+          { date: '2026-12-16', dayCode: 'B', dayTitle: 'DÍA "B"' },
+          { date: '2026-12-14', dayCode: 'A', dayTitle: 'DÍA "A"' },
+          { date: '2026-12-11', dayCode: 'C', dayTitle: 'DÍA "C"' },
+          { date: '2026-12-09', dayCode: 'B', dayTitle: 'DÍA "B"' },
+          { date: '2026-12-07', dayCode: 'A', dayTitle: 'DÍA "A"' },
+          { date: '2026-12-04', dayCode: 'C', dayTitle: 'DÍA "C"' },
+          { date: '2026-12-02', dayCode: 'B', dayTitle: 'DÍA "B"' },
+          { date: '2026-11-30', dayCode: 'A', dayTitle: 'DÍA "A"' },
+        );
+      } else {
+        const seenDates = new Set<string>();
+        for (const w of logsRes.results) {
+          const isDone = Boolean(w.completed) || Boolean(w.kg1 || w.kg2 || w.kg3 || w.kg4);
+          const d = String(w.recorded_at || '').slice(0, 10);
+          if (isDone && /^\d{4}-\d{2}-\d{2}$/.test(d) && !seenDates.has(d)) {
+            seenDates.add(d);
+            backfillEntries.push({
+              date: d,
+              dayCode: w.day_code || '',
+              dayTitle: w.day_code ? `DÍA "${w.day_code}"` : '',
+            });
+          }
+        }
+      }
+
+      if (backfillEntries.length > 0) {
+        const stmts = backfillEntries.map((item) =>
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO attendance_logs (
+              id, dni, trained_date, day_code, day_title, note, source, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, '', 'routine', ?, ?)`,
+          ).bind(
+            `${dni}_${item.date}`,
+            dni,
+            item.date,
+            item.dayCode,
+            item.dayTitle,
+            `${item.date}T19:00:00.000Z`,
+            now,
+          ),
+        );
+        stmts.push(
+          env.DB.prepare('UPDATE clients SET attendance_seeded = 1 WHERE dni = ?').bind(dni),
+        );
+        await env.DB.batch(stmts);
+        const refreshed = await env.DB.prepare(
+          'SELECT * FROM attendance_logs WHERE dni = ? ORDER BY trained_date DESC LIMIT 500',
+        )
+          .bind(dni)
+          .all<AttendanceRow>();
+        attendanceRows = refreshed.results;
+      } else {
+        await env.DB.prepare('UPDATE clients SET attendance_seeded = 1 WHERE dni = ?')
+          .bind(dni)
+          .run();
+      }
+    }
 
     const plans = plansRes.results.map(mapClientPlanRow);
     const activePlan = plans.find((p) => p.status === 'en_progreso') || plans[0];
@@ -69,6 +150,7 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       payments: paymentsRes.results.map(mapPaymentRow),
       routines,
       weightLogs: logsRes.results.map(mapWeightLogRow),
+      attendanceLogs: attendanceRows.map(mapAttendanceRow),
       plans,
       cover: activePlan?.cover || null,
     });

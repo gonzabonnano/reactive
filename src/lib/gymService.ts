@@ -1,4 +1,5 @@
 import {
+  SEED_ATTENDANCE_LOGS,
   SEED_CLIENTS,
   SEED_CONTACTS,
   SEED_PAYMENTS,
@@ -6,6 +7,7 @@ import {
   SEED_WEIGHT_LOGS,
 } from '../data/seedData';
 import {
+  AttendanceRecord,
   ClientContact,
   ClientProfile,
   MonthlyLedger,
@@ -26,12 +28,14 @@ export interface LoadedClientBundle {
   payments: PaymentRecord[];
   routines: RoutineDay[];
   weightLogs: WeightLog[];
+  attendanceLogs: AttendanceRecord[];
   plans?: SavedPlanRecord[];
   cover?: PlanCoverSheet | null;
   mode: DataSourceMode;
 }
 
 const LOCAL_LOGS_PREFIX = 'rtc_demo_logs_';
+const LOCAL_ATTENDANCE_PREFIX = 'rtc_demo_attendance_';
 
 function loadLocalLogs(dni: string): WeightLog[] | null {
   try {
@@ -49,6 +53,25 @@ function saveLocalLogs(dni: string, logs: WeightLog[]): void {
     localStorage.setItem(`${LOCAL_LOGS_PREFIX}${dni}`, JSON.stringify(logs));
   } catch {
     // Ignore storage quota errors in restricted frames
+  }
+}
+
+function loadLocalAttendance(dni: string): AttendanceRecord[] | null {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_ATTENDANCE_PREFIX}${dni}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalAttendance(dni: string, logs: AttendanceRecord[]): void {
+  try {
+    localStorage.setItem(`${LOCAL_ATTENDANCE_PREFIX}${dni}`, JSON.stringify(logs));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -93,11 +116,13 @@ export function getDemoClientBundle(rawDni: string): LoadedClientBundle | null {
     SEED_CLIENTS.find((c) => c.dni === dni);
   if (!client) return null;
   const savedLocal = loadLocalLogs(dni);
+  const savedAttendance = loadLocalAttendance(dni);
   return {
     client,
     payments: [...(SEED_PAYMENTS[dni] || [])],
     routines: [...(SEED_ROUTINES[dni] || [])].sort((a, b) => a.order - b.order),
     weightLogs: savedLocal ?? [...(SEED_WEIGHT_LOGS[dni] || [])],
+    attendanceLogs: savedAttendance ?? [...(SEED_ATTENDANCE_LOGS[dni] || [])],
     mode: 'demo',
   };
 }
@@ -122,6 +147,7 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
         payments: PaymentRecord[];
         routines: RoutineDay[];
         weightLogs: WeightLog[];
+        attendanceLogs?: AttendanceRecord[];
         plans?: SavedPlanRecord[];
         cover?: PlanCoverSheet | null;
       };
@@ -132,6 +158,7 @@ export async function lookupClientByDni(rawDni: string): Promise<LoadedClientBun
           payments: (data.payments || []).sort((a, b) => b.dueDate.localeCompare(a.dueDate)),
           routines: (data.routines || []).sort((a, b) => a.order - b.order),
           weightLogs: data.weightLogs || [],
+          attendanceLogs: data.attendanceLogs || [],
           plans: data.plans,
           cover: data.cover ?? null,
           mode: 'cloud',
@@ -205,6 +232,100 @@ export async function saveWeightLog(
   }
 
   return nextLogs;
+}
+
+export async function upsertAttendanceLog(
+  rawDni: string,
+  entry: {
+    date: string;
+    dayCode?: string;
+    dayTitle?: string;
+    note?: string;
+    source?: 'manual' | 'routine';
+  },
+  currentLogs: AttendanceRecord[],
+  mode: DataSourceMode,
+): Promise<AttendanceRecord[]> {
+  const dni = cleanDni(rawDni);
+  const nowIso = new Date().toISOString();
+  const payload: AttendanceRecord = {
+    id: `${dni}_${entry.date}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+    dni,
+    date: entry.date,
+    dayCode: entry.dayCode ? entry.dayCode.slice(0, 12) : undefined,
+    dayTitle: entry.dayTitle ? entry.dayTitle.slice(0, 60) : undefined,
+    note: entry.note ? entry.note.slice(0, 200) : undefined,
+    source: entry.source || 'manual',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextLocal = (() => {
+    const filtered = currentLogs.filter((l) => l.date !== payload.date);
+    return [payload, ...filtered].sort((a, b) => b.date.localeCompare(a.date));
+  })();
+
+  if (mode === 'cloud') {
+    const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/attendance`, {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await readErrorMessage(res, 'No se pudo registrar la asistencia en D1.'));
+    }
+    if (isJsonResponse(res)) {
+      const data = (await res.json()) as { attendanceLogs?: AttendanceRecord[] };
+      if (Array.isArray(data.attendanceLogs)) {
+        return data.attendanceLogs;
+      }
+    }
+  } else {
+    saveLocalAttendance(dni, nextLocal);
+  }
+
+  return nextLocal;
+}
+
+export async function deleteAttendanceLog(
+  rawDni: string,
+  date: string,
+  currentLogs: AttendanceRecord[],
+  mode: DataSourceMode,
+): Promise<AttendanceRecord[]> {
+  const dni = cleanDni(rawDni);
+  const nextLocal = currentLogs.filter((l) => l.date !== date);
+
+  if (mode === 'cloud') {
+    const res = await fetch(
+      `/api/clients/${encodeURIComponent(dni)}/attendance?date=${encodeURIComponent(date)}`,
+      {
+        method: 'DELETE',
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          'Cache-Control': 'no-store',
+        },
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await readErrorMessage(res, 'No se pudo eliminar la asistencia en D1.'));
+    }
+    if (isJsonResponse(res)) {
+      const data = (await res.json()) as { attendanceLogs?: AttendanceRecord[] };
+      if (Array.isArray(data.attendanceLogs)) {
+        return data.attendanceLogs;
+      }
+    }
+  } else {
+    saveLocalAttendance(dni, nextLocal);
+  }
+
+  return nextLocal;
 }
 
 export async function clearClientWeightLogs(rawDni: string): Promise<void> {
@@ -628,11 +749,13 @@ export async function seedDemoDataToD1(): Promise<number> {
   const payments: PaymentRecord[] = [];
   const routines: RoutineDay[] = [];
   const weightLogs: WeightLog[] = [];
+  const attendanceLogs: AttendanceRecord[] = [];
 
   for (const c of SEED_CLIENTS) {
     payments.push(...(SEED_PAYMENTS[c.dni] || []));
     routines.push(...(SEED_ROUTINES[c.dni] || []));
     weightLogs.push(...(SEED_WEIGHT_LOGS[c.dni] || []));
+    attendanceLogs.push(...(SEED_ATTENDANCE_LOGS[c.dni] || []));
   }
 
   const res = await fetch('/api/seed', {
@@ -648,6 +771,7 @@ export async function seedDemoDataToD1(): Promise<number> {
       payments,
       routines,
       weightLogs,
+      attendanceLogs,
     }),
   });
 

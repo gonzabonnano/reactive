@@ -129,7 +129,19 @@ export interface ExerciseHistoryPoint {
   sourceLabel: string;
 }
 
-export type AppTab = 'rutina' | 'pagos' | 'progreso' | 'coach';
+export interface AttendanceRecord {
+  id: string;
+  dni: string;
+  date: string; // YYYY-MM-DD (local date)
+  dayCode?: string;
+  dayTitle?: string;
+  note?: string;
+  source?: 'manual' | 'routine';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type AppTab = 'inicio' | 'rutina' | 'pagos' | 'progreso' | 'coach';
 
 export interface CoachAccount {
   id: string;

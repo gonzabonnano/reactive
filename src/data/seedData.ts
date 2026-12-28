@@ -1,4 +1,5 @@
 import {
+  AttendanceRecord,
   ClientContact,
   ClientProfile,
   PaymentRecord,
@@ -870,3 +871,44 @@ export const SEED_WEIGHT_LOGS: Record<string, WeightLog[]> = {
   ],
   '42891034': [],
 };
+
+function makeAttendanceEntry(
+  dni: string,
+  date: string,
+  dayCode: string,
+  dayTitle: string,
+): AttendanceRecord {
+  return {
+    id: `${dni}_${date}`,
+    dni,
+    date,
+    dayCode,
+    dayTitle,
+    source: 'routine',
+    createdAt: `${date}T19:00:00.000Z`,
+    updatedAt: `${date}T19:00:00.000Z`,
+  };
+}
+
+export const SEED_ATTENDANCE_LOGS: Record<string, AttendanceRecord[]> = {
+  // Martina Kirchner: viene Lunes, Miércoles y Viernes (4 semanas seguidas completadas)
+  '40123456': [
+    makeAttendanceEntry('40123456', '2026-12-25', 'C', 'DÍA "C"'),
+    makeAttendanceEntry('40123456', '2026-12-23', 'B', 'DÍA "B"'),
+    makeAttendanceEntry('40123456', '2026-12-21', 'A', 'DÍA "A"'),
+    makeAttendanceEntry('40123456', '2026-12-18', 'C', 'DÍA "C"'),
+    makeAttendanceEntry('40123456', '2026-12-16', 'B', 'DÍA "B"'),
+    makeAttendanceEntry('40123456', '2026-12-14', 'A', 'DÍA "A"'),
+    makeAttendanceEntry('40123456', '2026-12-11', 'C', 'DÍA "C"'),
+    makeAttendanceEntry('40123456', '2026-12-09', 'B', 'DÍA "B"'),
+    makeAttendanceEntry('40123456', '2026-12-07', 'A', 'DÍA "A"'),
+    makeAttendanceEntry('40123456', '2026-12-04', 'C', 'DÍA "C"'),
+    makeAttendanceEntry('40123456', '2026-12-02', 'B', 'DÍA "B"'),
+    makeAttendanceEntry('40123456', '2026-11-30', 'A', 'DÍA "A"'),
+  ],
+  '38456789': [
+    makeAttendanceEntry('38456789', '2026-12-04', 'C', 'DÍA "C"'),
+  ],
+  '42891034': [],
+};
+

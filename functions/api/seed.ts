@@ -13,6 +13,7 @@ interface SeedPayload {
   payments?: Array<Record<string, unknown>>;
   routines?: Array<Record<string, unknown>>;
   weightLogs?: Array<Record<string, unknown>>;
+  attendanceLogs?: Array<Record<string, unknown>>;
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -199,6 +200,38 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           String(w.recordedAt || now.split('T')[0]).slice(0, 30),
           now,
         )
+        .run();
+      count += 1;
+    }
+
+    for (const a of body.attendanceLogs || []) {
+      const dni = cleanDni(String(a.dni || ''));
+      const date = String(a.date || '').slice(0, 10);
+      if (dni.length < 6 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      const id = sanitizeId(String(a.id || `${dni}_${date}`)).slice(0, 128);
+      await env.DB.prepare(
+        `INSERT INTO attendance_logs (
+          id, dni, trained_date, day_code, day_title, note, source, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(dni, trained_date) DO UPDATE SET
+          day_code = excluded.day_code,
+          day_title = excluded.day_title,
+          updated_at = excluded.updated_at`,
+      )
+        .bind(
+          id,
+          dni,
+          date,
+          String(a.dayCode || '').slice(0, 12),
+          String(a.dayTitle || '').slice(0, 60),
+          String(a.note || '').slice(0, 200),
+          a.source === 'routine' ? 'routine' : 'manual',
+          String(a.createdAt || now),
+          now,
+        )
+        .run();
+      await env.DB.prepare('UPDATE clients SET attendance_seeded = 1 WHERE dni = ?')
+        .bind(dni)
         .run();
       count += 1;
     }

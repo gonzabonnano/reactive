@@ -81,6 +81,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
         next_due_date TEXT NOT NULL,
         payment_status TEXT NOT NULL DEFAULT 'al_dia',
         avatar_base64 TEXT,
+        attendance_seeded INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       )
     `),
@@ -173,6 +174,22 @@ export async function ensureSchema(db: D1Database): Promise<void> {
       )
     `),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_weight_logs_dni ON weight_logs(dni)`),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS attendance_logs (
+        id TEXT PRIMARY KEY,
+        dni TEXT NOT NULL,
+        trained_date TEXT NOT NULL,
+        day_code TEXT NOT NULL DEFAULT '',
+        day_title TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'manual',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (dni) REFERENCES clients(dni) ON DELETE CASCADE
+      )
+    `),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_attendance_logs_dni ON attendance_logs(dni)`),
+    db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_logs_dni_date ON attendance_logs(dni, trained_date)`),
   ]);
 
   try {
@@ -180,6 +197,10 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     const hasAvatarBase64 = info.results.some((col) => col.name === 'avatar_base64');
     if (!hasAvatarBase64) {
       await db.prepare('ALTER TABLE clients ADD COLUMN avatar_base64 TEXT').run();
+    }
+    const hasAttendanceSeeded = info.results.some((col) => col.name === 'attendance_seeded');
+    if (!hasAttendanceSeeded) {
+      await db.prepare('ALTER TABLE clients ADD COLUMN attendance_seeded INTEGER NOT NULL DEFAULT 0').run();
     }
   } catch {
     // Ignore if ALTER TABLE is not needed
@@ -296,6 +317,7 @@ export interface ClientRow {
   next_due_date: string;
   payment_status: string;
   avatar_base64?: string | null;
+  attendance_seeded?: number;
   updated_at: string;
 }
 
@@ -456,6 +478,32 @@ export function mapWeightLogRow(row: WeightLogRow) {
     rpe: row.rpe || '',
     notes: row.notes || '',
     recordedAt: row.recorded_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface AttendanceRow {
+  id: string;
+  dni: string;
+  trained_date: string;
+  day_code: string;
+  day_title: string;
+  note: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export function mapAttendanceRow(row: AttendanceRow) {
+  return {
+    id: row.id,
+    dni: row.dni,
+    date: row.trained_date,
+    dayCode: row.day_code || undefined,
+    dayTitle: row.day_title || undefined,
+    note: row.note || undefined,
+    source: row.source === 'routine' ? ('routine' as const) : ('manual' as const),
+    createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }

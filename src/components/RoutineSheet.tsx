@@ -29,6 +29,9 @@ interface RoutineSheetProps {
   onClosePdfPreview?: () => void;
   savingKey: string | null;
   lastSavedKey: string | null;
+  todayCompleted?: boolean;
+  savingTodayAttendance?: boolean;
+  onToggleTodayAttendance?: (day: RoutineDay) => Promise<void>;
 }
 
 interface RowDraft {
@@ -880,6 +883,9 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   onClosePdfPreview,
   savingKey,
   lastSavedKey,
+  todayCompleted = false,
+  savingTodayAttendance = false,
+  onToggleTodayAttendance,
 }) => {
   const cover: PlanCoverData = useMemo(
     () =>
@@ -945,16 +951,53 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
           />
         ) : (
           activeDay && (
-            <InteractiveDayView
-              client={client}
-              day={activeDay}
-              selectedWeek={selectedWeek}
-              weightLogs={weightLogs}
-              onSaveWeightRow={onSaveWeightRow}
-              onOpenExercise={onOpenExercise}
-              savingKey={savingKey}
-              lastSavedKey={lastSavedKey}
-            />
+            <div className="space-y-4">
+              <InteractiveDayView
+                client={client}
+                day={activeDay}
+                selectedWeek={selectedWeek}
+                weightLogs={weightLogs}
+                onSaveWeightRow={onSaveWeightRow}
+                onOpenExercise={onOpenExercise}
+                savingKey={savingKey}
+                lastSavedKey={lastSavedKey}
+              />
+
+              {onToggleTodayAttendance && (
+                <section
+                  aria-label="Completar entrenamiento de hoy"
+                  className="bg-[#0A0A0C] text-white border border-white/10 rounded-xl px-4 py-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      {todayCompleted
+                        ? 'Entrenamiento de hoy marcado como hecho'
+                        : '¿Terminaste el entrenamiento de hoy?'}
+                    </p>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Cuenta para tu racha semanal y contador aunque no completes todos los bloques.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingTodayAttendance}
+                    onClick={() => void onToggleTodayAttendance(activeDay)}
+                    className={`min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      todayCompleted
+                        ? 'bg-emerald-500/20 border border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/30'
+                        : 'bg-[#005cf8] hover:bg-[#004ad1] text-white shadow-sm'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" strokeWidth={2.5} />
+                    {savingTodayAttendance
+                      ? 'Guardando...'
+                      : todayCompleted
+                      ? 'Día completado'
+                      : 'Marcar día como hecho'}
+                  </button>
+                </section>
+              )}
+            </div>
           )
         )}
       </div>

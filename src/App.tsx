@@ -4,6 +4,7 @@ import {
   ClipboardList,
   CreditCard,
   Flame,
+  Home,
   LogOut,
   ShieldCheck,
   TrendingUp,
@@ -18,6 +19,7 @@ import { MembershipCard, PlanProgressBar } from './components/MembershipCard';
 import { PaymentsView } from './components/PaymentsView';
 import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
+import { StudentHomeView } from './components/StudentHomeView';
 import {
   clearSessionCoach,
   fetchClientAvatarFromD1,
@@ -25,14 +27,18 @@ import {
   loadClientAvatar,
   saveClientAvatarToD1,
 } from './lib/adminStore';
+import { toLocalIsoDate } from './lib/attendanceUtils';
 import {
   checkCloudConnection,
   DataSourceMode,
+  deleteAttendanceLog,
   lookupClientByDni,
   saveWeightLog,
+  upsertAttendanceLog,
 } from './lib/gymService';
 import {
   AppTab,
+  AttendanceRecord,
   ClientProfile,
   ExerciseItem,
   PaymentRecord,
@@ -55,13 +61,13 @@ interface PersistedNavState {
 }
 
 function isValidAppTab(val: string | null | undefined): val is AppTab {
-  return val === 'rutina' || val === 'pagos' || val === 'progreso';
+  return val === 'inicio' || val === 'rutina' || val === 'pagos' || val === 'progreso';
 }
 
 function loadInitialNavState(): PersistedNavState {
   const defaults: PersistedNavState = {
     viewMode: 'home',
-    activeTab: 'rutina',
+    activeTab: 'inicio',
     activeDayCode: 'C',
     previewingAsCoach: false,
     previewDni: null,
@@ -135,7 +141,7 @@ function saveNavState(state: PersistedNavState): void {
       targetUrl = '/coach';
     } else if (state.viewMode === 'portal') {
       const params = new URLSearchParams();
-      if (state.activeTab !== 'rutina') params.set('tab', state.activeTab);
+      if (state.activeTab !== 'inicio') params.set('tab', state.activeTab);
       if (state.activeDayCode) params.set('dia', state.activeDayCode);
       if (state.previewingAsCoach && state.previewDni) params.set('preview', state.previewDni);
       const qs = params.toString();
@@ -165,6 +171,8 @@ function AppContent() {
   const [routines, setRoutines] = useState<RoutineDay[]>([]);
   const [clientCover, setClientCover] = useState<PlanCoverSheet | null>(null);
   const [weightLogs, setWeightLogs] = useState<WeightLog[]>([]);
+  const [attendanceLogs, setAttendanceLogs] = useState<AttendanceRecord[]>([]);
+  const [savingAttendanceDate, setSavingAttendanceDate] = useState<string | null>(null);
   const [sourceMode, setSourceMode] = useState<DataSourceMode>('demo');
   const [activeDayCode, setActiveDayCode] = useState<string>(initialNav.activeDayCode);
   const [printScope, setPrintScope] = useState<'day' | 'all'>('day');
@@ -221,6 +229,8 @@ function AppContent() {
     setRoutines([]);
     setClientCover(null);
     setWeightLogs([]);
+    setAttendanceLogs([]);
+    setSavingAttendanceDate(null);
     setPreviewDni(null);
     setSelectedExercise(null);
     setAvatarUrl(null);
@@ -240,7 +250,7 @@ function AppContent() {
     clearSessionCoach();
     setPreviewingAsCoach(false);
     setPreviewDni(null);
-    setActiveTab('rutina');
+    setActiveTab('inicio');
     setViewMode('portal');
   };
 
@@ -338,6 +348,7 @@ function AppContent() {
       setRoutines(bundle.routines);
       setClientCover(bundle.cover ?? null);
       setWeightLogs(bundle.weightLogs);
+      setAttendanceLogs(bundle.attendanceLogs || []);
       setSourceMode(bundle.mode);
       setAvatarUrl(bundle.client.avatarUrl || loadClientAvatar(bundle.client.dni));
       void fetchClientAvatarFromD1(bundle.client.dni).then((d1Avatar) => {
@@ -366,7 +377,7 @@ function AppContent() {
       }
 
       if (!stayOnHome && !preserveTab) {
-        setActiveTab('rutina');
+        setActiveTab('inicio');
       }
     } catch {
       if (!silent) {
@@ -400,8 +411,86 @@ function AppContent() {
       window.setTimeout(() => {
         setLastSavedKey((curr) => (curr === log.id ? null : curr));
       }, 1800);
+
+      if (log.completed && !attendanceLogs.some((a) => a.date === todayIso)) {
+        const matchedDay = routines.find((d) => d.dayCode === log.dayCode);
+        try {
+          const updatedAttendance = await upsertAttendanceLog(
+            client.dni,
+            {
+              date: todayIso,
+              dayCode: log.dayCode,
+              dayTitle: matchedDay?.title,
+              source: 'routine',
+            },
+            attendanceLogs,
+            sourceMode,
+          );
+          setAttendanceLogs(updatedAttendance);
+        } catch {
+          // Keep weight log save successful even if attendance sync is offline
+        }
+      }
     } finally {
       setSavingKey((curr) => (curr === log.id ? null : curr));
+    }
+  };
+
+  const handleMarkAttendance = async (
+    date: string,
+    options?: { dayCode?: string; dayTitle?: string; source?: 'manual' | 'routine' },
+  ) => {
+    if (!client) return;
+    setSavingAttendanceDate(date);
+    try {
+      const updated = await upsertAttendanceLog(
+        client.dni,
+        {
+          date,
+          dayCode: options?.dayCode,
+          dayTitle: options?.dayTitle,
+          source: options?.source || 'manual',
+        },
+        attendanceLogs,
+        sourceMode,
+      );
+      setAttendanceLogs(updated);
+    } finally {
+      setSavingAttendanceDate((curr) => (curr === date ? null : curr));
+    }
+  };
+
+  const handleUnmarkAttendance = async (date: string) => {
+    if (!client) return;
+    setSavingAttendanceDate(date);
+    try {
+      const updated = await deleteAttendanceLog(
+        client.dni,
+        date,
+        attendanceLogs,
+        sourceMode,
+      );
+      setAttendanceLogs(updated);
+    } finally {
+      setSavingAttendanceDate((curr) => (curr === date ? null : curr));
+    }
+  };
+
+  const todayIso = toLocalIsoDate(new Date());
+  const isTodayCompleted = useMemo(
+    () => attendanceLogs.some((log) => log.date === todayIso),
+    [attendanceLogs, todayIso],
+  );
+
+  const handleToggleTodayFromRoutine = async (day: RoutineDay) => {
+    if (isTodayCompleted) {
+      await handleUnmarkAttendance(todayIso);
+    } else {
+      await handleMarkAttendance(todayIso, {
+        dayCode: day.dayCode,
+        dayTitle: day.title,
+        source: 'routine',
+      });
     }
   };
 
@@ -536,6 +625,18 @@ function AppContent() {
         </header>
       )}
 
+      {/* Full-bleed Streak Calendar Header at very top (no top/side margins) on Casita Inicio */}
+      {activeTab === 'inicio' && (
+        <StudentHomeView
+          attendanceLogs={attendanceLogs}
+          routines={routines}
+          activeDayCode={activeDayCode}
+          savingDate={savingAttendanceDate}
+          onMarkDate={handleMarkAttendance}
+          onUnmarkDate={handleUnmarkAttendance}
+        />
+      )}
+
       {/* Main Content Workspace */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5 print:max-w-none print:m-0 print:p-0 print:space-y-0">
         {previewingAsCoach && (
@@ -555,41 +656,47 @@ function AppContent() {
           </div>
         )}
 
-        {/* Student Membership Card with Circular Editable Photo */}
-        <MembershipCard
-          client={client}
-          avatarUrl={avatarUrl}
-          onEditAvatar={() => setShowAvatarModal(true)}
-        />
-
-        {/* Progress Bar below Membership Card */}
-        <PlanProgressBar
-          routines={routines}
-          weightLogs={weightLogs}
-          activeDayCode={activeTab === 'rutina' ? activeDayCode : activeRoutineDay?.dayCode}
-        />
-
-        {/* Active View */}
-        {activeTab === 'rutina' && (
-          <RoutineSheet
+        {/* Student Home ("Casita"): Membership Card ONLY below top calendar */}
+        {activeTab === 'inicio' && (
+          <MembershipCard
             client={client}
-            routines={routines}
-            cover={clientCover}
-            activeDayCode={activeDayCode}
-            onSelectDay={setActiveDayCode}
-            weightLogs={weightLogs}
-            onSaveWeightRow={handleSaveWeightRow}
-            onOpenExercise={(exercise, dayCode, accentHex) =>
-              setSelectedExercise({ exercise, dayCode, accentHex })
-            }
-            printScope={printScope}
-            onChangePrintScope={setPrintScope}
-            onTriggerPrint={handleTriggerPrint}
-            showPdfPreview={showPdfPreview}
-            onClosePdfPreview={() => setShowPdfPreview(false)}
-            savingKey={savingKey}
-            lastSavedKey={lastSavedKey}
+            avatarUrl={avatarUrl}
+            onEditAvatar={() => setShowAvatarModal(true)}
           />
+        )}
+
+        {/* Active View: Rutina (with Progress Bar scoped only to Rutina) */}
+        {activeTab === 'rutina' && (
+          <div className="space-y-5">
+            <PlanProgressBar
+              routines={routines}
+              weightLogs={weightLogs}
+              activeDayCode={activeDayCode}
+            />
+
+            <RoutineSheet
+              client={client}
+              routines={routines}
+              cover={clientCover}
+              activeDayCode={activeDayCode}
+              onSelectDay={setActiveDayCode}
+              weightLogs={weightLogs}
+              onSaveWeightRow={handleSaveWeightRow}
+              onOpenExercise={(exercise, dayCode, accentHex) =>
+                setSelectedExercise({ exercise, dayCode, accentHex })
+              }
+              printScope={printScope}
+              onChangePrintScope={setPrintScope}
+              onTriggerPrint={handleTriggerPrint}
+              showPdfPreview={showPdfPreview}
+              onClosePdfPreview={() => setShowPdfPreview(false)}
+              savingKey={savingKey}
+              lastSavedKey={lastSavedKey}
+              todayCompleted={isTodayCompleted}
+              savingTodayAttendance={savingAttendanceDate === todayIso}
+              onToggleTodayAttendance={handleToggleTodayFromRoutine}
+            />
+          </div>
         )}
 
         {activeTab === 'pagos' && (
@@ -602,14 +709,19 @@ function AppContent() {
 
       </main>
 
-      {/* Bottom Navigation Bar (Rutina · Pagos · Progreso · Red Cerrar sesión) */}
+      {/* Black Bottom Navigation Bar with distinct top separator border */}
       <nav
         aria-label="Navegación del socio"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200 pb-safe shadow-[0_-2px_10px_rgba(0,0,0,0.04)]"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 bg-[#0A0A0C]/95 backdrop-blur-md border-t border-white/25 pb-safe shadow-[0_-1px_0_rgba(255,255,255,0.12),0_-10px_28px_rgba(0,0,0,0.45)]"
       >
-        <div className="max-w-2xl mx-auto grid grid-cols-4 h-14">
+        <div
+          aria-hidden="true"
+          className="h-[1px] w-full bg-gradient-to-r from-[#005cf8]/75 via-white/35 to-[#C2184C]/65"
+        />
+        <div className="max-w-2xl mx-auto grid grid-cols-5 h-14">
           {(
             [
+              { id: 'inicio', label: 'Inicio', icon: Home },
               { id: 'rutina', label: 'Rutina', icon: ClipboardList },
               { id: 'pagos', label: 'Pagos', icon: CreditCard },
               { id: 'progreso', label: 'Progreso', icon: TrendingUp },
@@ -622,11 +734,17 @@ function AppContent() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                  active ? 'text-[#111315] font-semibold' : 'text-neutral-500 hover:text-[#111315]'
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  active ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
+                  />
+                )}
+                <Icon className={`w-4 h-4 ${active ? 'text-[#6EA8FF]' : ''}`} />
                 <span>{item.label}</span>
               </button>
             );
@@ -635,7 +753,7 @@ function AppContent() {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors"
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-semibold text-red-400 hover:text-red-300 hover:bg-red-500/15 whitespace-nowrap transition-colors"
           >
             <LogOut className="w-4 h-4" />
             <span>{previewingAsCoach ? 'Salir' : 'Cerrar sesión'}</span>
