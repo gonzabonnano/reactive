@@ -34,7 +34,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [contactInterest, setContactInterest] = useState('Entrenamiento semipersonalizado');
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [isotipoMenuOpen, setIsotipoMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updateHeaderState = () => {
+      setScrolled(window.scrollY > 20);
+    };
+    updateHeaderState();
+    window.addEventListener('scroll', updateHeaderState, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', updateHeaderState);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isotipoMenuOpen) return;
@@ -62,8 +74,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F7F5F2] text-[#141615] flex flex-col">
-      {/* Black Floating Menu Bar with ONLY the white REACTIVE logo (blue preserved) + #005cf8 button */}
-      <header className="sticky top-0 z-30 bg-[#0A0A0C]/95 backdrop-blur-md border-b border-white/10">
+      {/* Floating Menu Bar: transparent at top, dark blurred as soon as user scrolls */}
+      <header
+        className={`fixed top-0 left-0 right-0 z-30 transition-colors duration-300 border-b ${
+          scrolled
+            ? 'bg-[#0A0A0C]/95 backdrop-blur-md border-white/10'
+            : 'bg-transparent border-transparent'
+        }`}
+      >
         <div className="max-w-6xl mx-auto px-5 sm:px-6 h-[68px] flex items-center justify-between gap-8">
           <a
             href="#inicio"
@@ -192,7 +210,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       <main id="inicio" className="flex-1">
         {/* Full-Width Background Image Hero */}
-        <section className="relative w-full min-h-[520px] sm:min-h-[580px] lg:min-h-[650px] flex items-center overflow-hidden bg-[#141615]">
+        <section className="relative w-full min-h-[580px] sm:min-h-[640px] lg:min-h-[710px] flex items-center overflow-hidden bg-[#141615]">
           <img
             src={STUDIO_IMAGES.hero}
             alt="Entrenamiento semipersonalizado guiado en estudio luminoso de REACTIVE"
@@ -205,7 +223,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-hidden="true"
           />
 
-          <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 py-20 lg:py-24">
+          <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 pt-28 pb-20 lg:pt-32 lg:pb-24">
             <div className="max-w-xl">
               <h1 className="font-sheet italic text-5xl sm:text-6xl lg:text-7xl font-extrabold uppercase leading-[0.94] tracking-tight text-white text-balance">
                 Fuerza consciente, proceso real y seguimiento cercano.
