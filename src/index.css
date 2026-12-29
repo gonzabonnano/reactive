@@ -2,7 +2,7 @@
 
 @theme {
   --font-display: "Barlow Condensed", sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Poppins", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --color-block-b1: #C2184C;

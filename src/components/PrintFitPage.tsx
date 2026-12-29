@@ -81,11 +81,13 @@ export const PrintFitPage: React.FC<PrintFitPageProps> = ({
         style={{ height: `${Math.max(260, Math.round(paperHeightPx * paperScale))}px` }}
       >
         <div
+          data-pdf-page="true"
           style={{
             width: `${paperWidthPx}px`,
             height: `${paperHeightPx}px`,
             padding: '20px',
             boxSizing: 'border-box',
+            backgroundColor: '#ffffff',
             transform: `scale(${paperScale})`,
             transformOrigin: 'top left',
             overflow: 'hidden',

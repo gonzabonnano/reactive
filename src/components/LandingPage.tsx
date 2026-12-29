@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Download,
   Mail,
   MapPin,
   ShieldCheck,
@@ -11,7 +12,9 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PlatformMockupSection } from './PlatformMockupSection';
+import { PWAInstallModal } from './PWAInstallModal';
 
 interface LandingPageProps {
   onGoToStudentPlan: () => void;
@@ -34,8 +37,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [contactInterest, setContactInterest] = useState('Entrenamiento semipersonalizado');
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [isotipoMenuOpen, setIsotipoMenuOpen] = useState(false);
+  const [showInstallModal, setShowInstallModal] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const { isInstalled, isIOS, isInIframe, install } = usePWAInstall();
+
+  const handleDownloadApp = async () => {
+    setIsotipoMenuOpen(false);
+    const result = await install();
+    if (result === 'unavailable') {
+      setShowInstallModal(true);
+    }
+  };
 
   useEffect(() => {
     const updateHeaderState = () => {
@@ -135,7 +148,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="absolute right-0 top-12 z-50 w-60 bg-[#0A0A0C] text-white border border-white/15 shadow-2xl py-1.5"
               >
                 <div className="px-3.5 py-2 border-b border-white/10">
-                  <p className="text-[10px] font-mono uppercase tracking-wider text-[#6EA8FF]">
+                  <p className="text-[10px] font-sans font-semibold uppercase tracking-wider text-[#6EA8FF]">
                     REACTIVE Club
                   </p>
                   <p className="text-xs font-semibold truncate mt-0.5">
@@ -166,6 +179,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <ShieldCheck className="w-3.5 h-3.5 text-[#6EA8FF]" />
                     Panel de Coaches
                   </button>
+                  {!isInstalled && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadApp()}
+                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#6EA8FF]" />
+                      Descargar como app
+                    </button>
+                  )}
 
                   <div className="my-1 border-t border-white/10" />
 
@@ -224,12 +247,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           />
 
           <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 pt-28 pb-20 lg:pt-32 lg:pb-24">
-            <div className="max-w-xl">
-              <h1 className="font-sheet italic text-5xl sm:text-6xl lg:text-7xl font-extrabold uppercase leading-[0.94] tracking-tight text-white text-balance">
-                Fuerza consciente, proceso real y seguimiento cercano.
+            <div className="max-w-[760px]">
+              <h1
+                className="font-sans not-italic text-[36px] sm:text-[52px] lg:text-[58px] xl:text-[64px] font-extrabold uppercase leading-[0.94] tracking-[-0.04em] text-white text-balance"
+                style={{ wordSpacing: '-0.03em' }}
+              >
+                Construyendo las bases del movimiento
               </h1>
 
-              <p className="mt-5 text-[15px] sm:text-base text-neutral-200 leading-relaxed max-w-md">
+              <p className="mt-6 text-[15px] sm:text-base text-neutral-200 leading-relaxed max-w-lg">
                 Evaluamos cómo te movés, diseñamos tu planificación por ciclos y te acompañamos
                 sesión a sesión para entrenar mejor, sin dolor y con resultados medibles.
               </p>
@@ -255,10 +281,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
               <div className="lg:col-span-5">
                 <p className="text-xs font-semibold text-[#6EA8FF] mb-2">Nuestro proceso</p>
-                <h2 className="font-sheet italic text-4xl sm:text-5xl font-extrabold uppercase tracking-tight leading-[0.95] text-white text-balance">
+                <h2 className="font-sans not-italic text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-[-0.03em] leading-[1.08] text-white text-balance">
                   “Move well first, then move strong.”
                 </h2>
-                <p className="mt-3 text-sm italic text-neutral-300">
+                <p className="mt-3 text-sm font-medium text-neutral-400">
                   (Moverse bien primero, volverse fuerte después.)
                 </p>
               </div>
@@ -288,7 +314,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="max-w-6xl mx-auto px-5 sm:px-6">
             <div className="max-w-2xl mb-12">
               <p className="text-xs font-semibold text-[#6B665D] mb-2">Nuestros servicios</p>
-              <h2 className="font-sheet italic text-4xl sm:text-5xl font-extrabold uppercase tracking-tight leading-none text-[#141615] text-balance">
+              <h2 className="font-sans not-italic text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-[-0.03em] leading-[1.08] text-[#141615] text-balance">
                 Dos modalidades diseñadas alrededor de tu proceso.
               </h2>
             </div>
@@ -309,7 +335,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <p className="text-xs font-medium text-[#C2184C]">
                       Modalidad principal · Cupos reducidos
                     </p>
-                    <h3 className="mt-2 font-sheet italic text-3xl font-extrabold uppercase tracking-tight text-[#141615]">
+                    <h3 className="mt-2 font-sans not-italic text-2xl sm:text-[26px] font-bold tracking-[-0.025em] leading-tight text-[#141615]">
                       Entrenamiento Semipersonalizado
                     </h3>
                     <p className="mt-3 text-sm sm:text-[15px] text-[#4A4741] leading-relaxed">
@@ -362,7 +388,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <Users className="w-3.5 h-3.5" />
                         Energía en grupo · Todos los niveles
                       </p>
-                      <h3 className="mt-2 font-sheet italic text-2xl font-extrabold uppercase tracking-tight text-[#141615]">
+                      <h3 className="mt-2 font-sans not-italic text-xl sm:text-2xl font-bold tracking-[-0.025em] leading-tight text-[#141615]">
                         Funcional Grupal
                       </h3>
                       <p className="mt-2 text-sm text-[#4A4741] leading-relaxed">
@@ -388,7 +414,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <ClipboardCheck className="w-3.5 h-3.5" />
                         Diagnóstico y seguimiento
                       </p>
-                      <h3 className="mt-2 font-sheet italic text-2xl font-extrabold uppercase tracking-tight text-[#141615]">
+                      <h3 className="mt-2 font-sans not-italic text-xl sm:text-2xl font-bold tracking-[-0.025em] leading-tight text-[#141615]">
                         Evaluación y Proceso
                       </h3>
                       <p className="mt-2 text-sm text-[#4A4741] leading-relaxed">
@@ -412,12 +438,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {/* Existing student portal CTA */}
             <div className="lg:col-span-6 flex flex-col justify-between">
               <div>
-                <div className="flex items-center gap-1.5 mb-5" aria-hidden="true">
-                  <span className="h-1 w-9 bg-[#C2184C]" />
-                  <span className="h-1 w-9 bg-[#4E744B]" />
-                  <span className="h-1 w-9 bg-[#356299]" />
-                </div>
-                <h2 className="font-sheet italic text-4xl sm:text-5xl font-extrabold uppercase tracking-tight leading-[0.95] text-white text-balance">
+                <h2 className="font-sans not-italic text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-[-0.03em] leading-[1.08] text-white text-balance">
                   ¿Ya entrenás en Reactive Training Club?
                 </h2>
                 <p className="mt-4 text-sm sm:text-base text-[#C8C3BA] leading-relaxed max-w-lg">
@@ -561,16 +582,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         rel="noopener noreferrer"
         aria-label="Escribir por WhatsApp al +54 223 5056461"
         title="Consultanos por WhatsApp"
-        className="fixed bottom-5 right-5 z-40 w-14 h-14 rounded-full bg-[#25D366] text-white shadow-xl hover:bg-[#1FB858] hover:scale-105 transition-all flex items-center justify-center focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#25D366]/40"
+        className="fixed bottom-5 right-5 z-40 w-11 h-11 rounded-full bg-white text-[#25D366] border border-neutral-200 shadow-lg hover:bg-neutral-50 hover:scale-105 transition-all flex items-center justify-center focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#25D366]/40"
       >
         <svg
           viewBox="0 0 32 32"
-          className="w-7 h-7 fill-current"
+          className="w-6 h-6 fill-current"
           aria-hidden="true"
         >
           <path d="M16.002 3C9.373 3 4 8.373 4 15.002c0 2.118.553 4.184 1.604 6.004L4 29l8.203-1.564a11.96 11.96 0 0 0 3.799.616C22.627 28.052 28 22.679 28 16.05 28 9.421 22.627 3 16.002 3zm0 22.878a9.89 9.89 0 0 1-3.35-.582l-.24-.086-4.869.928.943-4.745-.156-.248A9.856 9.856 0 0 1 6.13 15.002c0-5.442 4.43-9.872 9.872-9.872 5.441 0 9.87 4.43 9.87 9.872 0 5.441-4.429 10.876-9.87 10.876zm5.417-7.38c-.297-.149-1.758-.868-2.03-.967-.273-.099-.471-.149-.67.149-.198.297-.767.967-.94 1.165-.174.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.884-.788-1.48-1.761-1.653-2.059-.174-.297-.018-.458.13-.606.134-.133.298-.347.446-.521.149-.173.198-.297.298-.495.099-.198.05-.372-.025-.521-.074-.148-.669-1.612-.917-2.207-.242-.579-.487-.5-.67-.51l-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.174-1.413-.075-.124-.273-.198-.57-.347z" />
         </svg>
       </a>
+
+      <PWAInstallModal
+        isOpen={showInstallModal}
+        isIOS={isIOS}
+        isInIframe={isInIframe}
+        onClose={() => setShowInstallModal(false)}
+      />
     </div>
   );
 };

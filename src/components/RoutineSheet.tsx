@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Eye, Play, Printer, TrendingUp, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Download, Eye, Play, Printer, TrendingUp, X } from 'lucide-react';
 import { makeWeightLogId } from '../data/seedData';
 import {
   buildDefaultCover,
   loadSessionChecks,
   saveSessionChecks,
 } from '../lib/adminStore';
+import { exportPreviewPagesToPdf, tryBrowserPrint } from '../lib/pdfExport';
 import { ClientProfile, ExerciseItem, PlanCoverSheet as PlanCoverData, RoutineDay, WeightLog } from '../types';
 import { formatDateEs, parseNumericWeight } from '../lib/utils';
 import { PlanCoverSheet } from './PlanCoverSheet';
@@ -932,6 +933,9 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   const [sessionChecks, setSessionChecks] = useState<Record<string, boolean>>(() =>
     loadSessionChecks(client.dni),
   );
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [printNotice, setPrintNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setSessionChecks(loadSessionChecks(client.dni));
@@ -939,12 +943,44 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
 
   useEffect(() => {
     if (!showPdfPreview || !onClosePdfPreview) return;
+    setPrintNotice(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClosePdfPreview();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showPdfPreview, onClosePdfPreview]);
+
+  const handleDownloadPdf = async (autoFallback = false) => {
+    if (!previewScrollRef.current || exportingPdf) return;
+    setExportingPdf(true);
+    setPrintNotice(null);
+    try {
+      const count = await exportPreviewPagesToPdf(
+        previewScrollRef.current,
+        `rutina_${client.fullName}_${printScope === 'all' ? 'completa' : activeDayCode}`,
+      );
+      setPrintNotice(
+        autoFallback
+          ? `La vista integrada bloquea la impresión directa, así que descargamos el PDF (${count} ${count === 1 ? 'carilla' : 'carillas'} A4) para que lo imprimas.`
+          : `PDF descargado (${count} ${count === 1 ? 'carilla' : 'carillas'} A4).`,
+      );
+    } catch {
+      setPrintNotice(
+        'No se pudo generar el PDF automático. Probá abriendo la app en una pestaña nueva para imprimir.',
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrintAction = async () => {
+    setPrintNotice(null);
+    const printed = await tryBrowserPrint();
+    if (!printed) {
+      await handleDownloadPdf(true);
+    }
+  };
 
   const handleToggleCheck = (key: string) => {
     setSessionChecks((prev) => {
@@ -1135,8 +1171,19 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors"
+                  disabled={exportingPdf}
+                  onClick={() => void handleDownloadPdf(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#0A0A0C] text-xs font-semibold hover:bg-neutral-200 transition-colors disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {exportingPdf ? 'Generando...' : 'Descargar PDF'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={exportingPdf}
+                  onClick={() => void handlePrintAction()}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors disabled:opacity-60"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Imprimir
@@ -1153,8 +1200,21 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
               </div>
             </div>
 
+            {printNotice && (
+              <div className="bg-[#EEF4FF] border-b border-[#005cf8]/25 px-4 sm:px-5 py-2 text-xs text-[#111315] flex items-center justify-between gap-3 shrink-0">
+                <span>{printNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setPrintNotice(null)}
+                  className="text-neutral-500 hover:text-[#111315] text-[11px] font-medium shrink-0"
+                >
+                  Ocultar
+                </button>
+              </div>
+            )}
+
             {/* Scrollable Paper Preview Area */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+            <div ref={previewScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
               {(() => {
                 const includeCover = printScope === 'all' || isCoverActive;
                 const previewDays =
@@ -1247,6 +1307,9 @@ export const PlanPdfPrintModal: React.FC<PlanPdfPrintModalProps> = ({
   onClose,
 }) => {
   const [scope, setScope] = useState<string>(initialScope);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [printNotice, setPrintNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1255,6 +1318,37 @@ export const PlanPdfPrintModal: React.FC<PlanPdfPrintModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const handleDownloadPdf = async (autoFallback = false) => {
+    if (!previewScrollRef.current || exportingPdf) return;
+    setExportingPdf(true);
+    setPrintNotice(null);
+    try {
+      const count = await exportPreviewPagesToPdf(
+        previewScrollRef.current,
+        `rutina_${client.fullName}_${scope === 'all' ? 'completa' : scope}`,
+      );
+      setPrintNotice(
+        autoFallback
+          ? `La vista integrada bloquea la impresión directa, así que descargamos el PDF (${count} ${count === 1 ? 'carilla' : 'carillas'} A4) para que lo imprimas.`
+          : `PDF descargado (${count} ${count === 1 ? 'carilla' : 'carillas'} A4).`,
+      );
+    } catch {
+      setPrintNotice(
+        'No se pudo generar el PDF automático. Probá abriendo la app en una pestaña nueva para imprimir.',
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrintAction = async () => {
+    setPrintNotice(null);
+    const printed = await tryBrowserPrint();
+    if (!printed) {
+      await handleDownloadPdf(true);
+    }
+  };
 
   const cover: PlanCoverData = useMemo(
     () =>
@@ -1377,8 +1471,19 @@ export const PlanPdfPrintModal: React.FC<PlanPdfPrintModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap"
+                disabled={exportingPdf}
+                onClick={() => void handleDownloadPdf(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-[#0A0A0C] text-xs font-semibold hover:bg-neutral-200 transition-colors whitespace-nowrap disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingPdf ? 'Generando...' : 'Descargar PDF'}
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingPdf}
+                onClick={() => void handlePrintAction()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap disabled:opacity-60"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Imprimir
@@ -1395,7 +1500,20 @@ export const PlanPdfPrintModal: React.FC<PlanPdfPrintModalProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          {printNotice && (
+            <div className="bg-[#EEF4FF] border-b border-[#005cf8]/25 px-4 sm:px-5 py-2 text-xs text-[#111315] flex items-center justify-between gap-3 shrink-0">
+              <span>{printNotice}</span>
+              <button
+                type="button"
+                onClick={() => setPrintNotice(null)}
+                className="text-neutral-500 hover:text-[#111315] text-[11px] font-medium shrink-0"
+              >
+                Ocultar
+              </button>
+            </div>
+          )}
+
+          <div ref={previewScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
             {includeCover && (() => {
               pageNum += 1;
               return (

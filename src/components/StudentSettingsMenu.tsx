@@ -4,6 +4,7 @@ import {
   Camera,
   ChevronRight,
   CreditCard,
+  Download,
   Flame,
   Home,
   LogOut,
@@ -13,10 +14,12 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { loadClientPhones, saveClientPhone } from '../lib/adminStore';
 import { getClientContact, upsertClient } from '../lib/gymService';
 import { AppTab, ClientProfile } from '../types';
 import { KettlebellIcon } from './KettlebellIcon';
+import { PWAInstallModal } from './PWAInstallModal';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -64,14 +67,16 @@ export const StudentSettingsMenu: React.FC<StudentSettingsMenuProps> = ({
   const [loadingContact, setLoadingContact] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const { isInstalled, isIOS, isInIframe, install } = usePWAInstall();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !showInstallModal) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, showInstallModal]);
 
   useEffect(() => {
     setFullName(client.fullName);
@@ -224,6 +229,25 @@ export const StudentSettingsMenu: React.FC<StudentSettingsMenuProps> = ({
         onTriggerPrint();
       },
     },
+    ...(!isInstalled
+      ? [
+          {
+            id: 'instalar-app',
+            label: 'Descargar como app',
+            subtitle: 'Acceso directo en tu pantalla de inicio',
+            icon: Download,
+            onClick: () => {
+              void install().then((res) => {
+                if (res === 'accepted') {
+                  onClose();
+                } else if (res === 'unavailable') {
+                  setShowInstallModal(true);
+                }
+              });
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -538,6 +562,13 @@ export const StudentSettingsMenu: React.FC<StudentSettingsMenuProps> = ({
           </footer>
         )}
       </div>
+
+      <PWAInstallModal
+        isOpen={showInstallModal}
+        isIOS={isIOS}
+        isInIframe={isInIframe}
+        onClose={() => setShowInstallModal(false)}
+      />
     </div>
   );
 };

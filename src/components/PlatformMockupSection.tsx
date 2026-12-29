@@ -83,7 +83,7 @@ export const PlatformMockupSection: React.FC = () => {
             <p className="text-xs font-semibold text-[#6EA8FF] mb-2">
               Plataforma de alumnos
             </p>
-            <h2 className="font-sheet italic text-4xl sm:text-5xl font-extrabold uppercase tracking-tight leading-[0.95] text-white text-balance">
+            <h2 className="font-sans not-italic text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-[-0.03em] leading-[1.08] text-white text-balance">
               Tu proceso entero en tu celular.
             </h2>
             <p className="mt-4 text-sm sm:text-base text-neutral-300 leading-relaxed max-w-lg">
@@ -138,7 +138,7 @@ export const PlatformMockupSection: React.FC = () => {
             {/* Phone bezel */}
             <div className="relative bg-[#111317] border-[6px] border-[#262A33] rounded-[38px] shadow-2xl overflow-hidden">
               {/* Top Speaker / Dynamic Notch */}
-              <div className="bg-[#0A0A0C] pt-3 pb-2.5 px-5 flex items-center justify-between text-[10px] font-mono text-neutral-400">
+              <div className="bg-[#0A0A0C] pt-3 pb-2.5 px-5 flex items-center justify-between text-[10px] font-sans tabular-nums text-neutral-400">
                 <span>9:41</span>
                 <div className="w-16 h-3.5 bg-[#1D2027] rounded-full" />
                 <span>100%</span>
@@ -159,29 +159,29 @@ export const PlatformMockupSection: React.FC = () => {
               </div>
 
               {/* Live App Screen Viewport */}
-              <div className="bg-[#F4F5F6] min-h-[430px] p-3.5 text-[#111315] flex flex-col justify-between">
+              <div className="bg-[#F4F5F6] min-h-[430px] p-3.5 text-[#111315] flex flex-col justify-between font-sans">
                 {screen === 'perfil' && (
                   <div className="space-y-3">
                     {/* Membership card replica */}
                     <div className="bg-gradient-to-br from-[#0B0E14] via-[#131926] to-[#0B0E14] text-white p-4 border border-white/10 relative overflow-hidden">
                       <div className="flex items-center justify-between mb-3">
-                        <span className="text-[9px] font-mono uppercase tracking-widest text-[#6EA8FF]">
+                        <span className="text-[9px] font-semibold uppercase tracking-widest text-[#6EA8FF]">
                           Membresía activa
                         </span>
-                        <span className="text-[9px] font-mono px-1.5 py-0.5 bg-[#15803D] text-white font-bold">
+                        <span className="text-[9px] px-1.5 py-0.5 bg-[#15803D] text-white font-bold">
                           AL DÍA
                         </span>
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-full bg-[#005cf8] border-2 border-white/80 flex items-center justify-center font-sheet italic text-lg font-extrabold shrink-0">
+                        <div className="w-12 h-12 rounded-full bg-[#005cf8] border-2 border-white/80 flex items-center justify-center text-base font-extrabold shrink-0">
                           VG
                         </div>
                         <div className="min-w-0">
-                          <p className="font-sheet italic text-lg font-extrabold uppercase leading-none truncate">
+                          <p className="text-base font-extrabold uppercase tracking-tight leading-none truncate">
                             Valentina Gómez
                           </p>
-                          <p className="text-[10px] font-mono text-neutral-300 mt-1">
+                          <p className="text-[10px] tabular-nums text-neutral-300 mt-1">
                             DNI 40.123.456
                           </p>
                         </div>
@@ -194,7 +194,7 @@ export const PlatformMockupSection: React.FC = () => {
                         </div>
                         <div className="text-right">
                           <p className="text-neutral-400">Vencimiento</p>
-                          <p className="font-mono font-bold text-[#6EA8FF]">Día 10</p>
+                          <p className="tabular-nums font-bold text-[#6EA8FF]">Día 10</p>
                         </div>
                       </div>
                     </div>
@@ -206,11 +206,11 @@ export const PlatformMockupSection: React.FC = () => {
                       <div className="grid grid-cols-2 gap-2.5">
                         <div className="bg-[#FAFAFA] border border-neutral-200 p-2.5">
                           <p className="text-[9px] text-neutral-500">Sesiones hechas</p>
-                          <p className="font-mono text-lg font-bold text-[#111315]">11 / 12</p>
+                          <p className="tabular-nums text-lg font-bold text-[#111315]">11 / 12</p>
                         </div>
                         <div className="bg-[#FAFAFA] border border-neutral-200 p-2.5">
                           <p className="text-[9px] text-neutral-500">Salto CMJ</p>
-                          <p className="font-mono text-lg font-bold text-[#005cf8]">34.2 cm</p>
+                          <p className="tabular-nums text-lg font-bold text-[#005cf8]">34.2 cm</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-[#15803D] pt-1">
@@ -224,26 +224,26 @@ export const PlatformMockupSection: React.FC = () => {
                 {screen === 'planificacion' && (
                   <div className="space-y-2.5">
                     {/* Stacked warm-up tab */}
-                    <div className="bg-[#005cf8] text-white px-2.5 py-1.5 text-center font-sheet italic text-[11px] font-extrabold uppercase tracking-wider">
+                    <div className="bg-[#005cf8] text-white px-2.5 py-1.5 text-center text-[10px] font-extrabold uppercase tracking-wider">
                       Preparación para el movimiento
                     </div>
 
                     {/* Day tabs below */}
                     <div className="grid grid-cols-3 gap-1">
-                      <div className="bg-[#111315] text-white py-1 text-center font-sheet italic text-[11px] font-extrabold">
+                      <div className="bg-[#111315] text-white py-1 text-center text-[10px] font-extrabold">
                         DÍA "A"
                       </div>
-                      <div className="bg-white border border-neutral-200 text-neutral-600 py-1 text-center font-sheet italic text-[11px] font-extrabold">
+                      <div className="bg-white border border-neutral-200 text-neutral-600 py-1 text-center text-[10px] font-extrabold">
                         DÍA "B"
                       </div>
-                      <div className="bg-white border border-neutral-200 text-neutral-600 py-1 text-center font-sheet italic text-[11px] font-extrabold">
+                      <div className="bg-white border border-neutral-200 text-neutral-600 py-1 text-center text-[10px] font-extrabold">
                         DÍA "C"
                       </div>
                     </div>
 
                     {/* B1 Block */}
                     <div className="bg-white border border-neutral-200 overflow-hidden">
-                      <div className="bg-[#C2184C] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-sheet italic font-extrabold uppercase">
+                      <div className="bg-[#C2184C] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-extrabold uppercase">
                         <span>B1 · Fuerza base</span>
                         <span>RIR 2</span>
                       </div>
@@ -262,7 +262,7 @@ export const PlatformMockupSection: React.FC = () => {
                             Video
                           </span>
                         </div>
-                        <div className="grid grid-cols-4 gap-1 text-center font-mono text-[10px]">
+                        <div className="grid grid-cols-4 gap-1 text-center tabular-nums text-[10px]">
                           {['80 kg', '85 kg', '85 kg', '90 kg'].map((kg, idx) => (
                             <div
                               key={idx}
@@ -277,7 +277,7 @@ export const PlatformMockupSection: React.FC = () => {
 
                     {/* B2 Block */}
                     <div className="bg-white border border-neutral-200 overflow-hidden">
-                      <div className="bg-[#4E744B] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-sheet italic font-extrabold uppercase">
+                      <div className="bg-[#4E744B] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-extrabold uppercase">
                         <span>B2 · Complementario</span>
                         <span>RIR 2</span>
                       </div>
@@ -299,14 +299,14 @@ export const PlatformMockupSection: React.FC = () => {
 
                     {/* B3 Block */}
                     <div className="bg-white border border-neutral-200 overflow-hidden">
-                      <div className="bg-[#356299] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-sheet italic font-extrabold uppercase">
+                      <div className="bg-[#356299] text-white px-2.5 py-1 flex items-center justify-between text-[10px] font-extrabold uppercase">
                         <span>B3 · Auxiliar / Core</span>
                       </div>
                       <div className="px-2.5 py-2 flex items-center justify-between">
                         <p className="text-[11px] font-bold text-[#111315]">
                           03 · Plancha con desplazamiento
                         </p>
-                        <span className="text-[9px] font-mono text-neutral-500">3 × 30&quot;</span>
+                        <span className="text-[9px] tabular-nums text-neutral-500">3 × 30&quot;</span>
                       </div>
                     </div>
                   </div>
@@ -322,7 +322,7 @@ export const PlatformMockupSection: React.FC = () => {
                             Evaluación · Salto CMJ
                           </span>
                         </div>
-                        <span className="text-[10px] font-mono font-bold text-[#15803D]">
+                        <span className="text-[10px] tabular-nums font-bold text-[#15803D]">
                           +16.3%
                         </span>
                       </div>
@@ -367,11 +367,11 @@ export const PlatformMockupSection: React.FC = () => {
                       <div className="grid grid-cols-2 gap-2 pt-2 border-t border-neutral-100 mt-1">
                         <div>
                           <p className="text-[9px] text-neutral-500">Inicial</p>
-                          <p className="font-mono text-sm font-bold text-neutral-700">29.4 cm</p>
+                          <p className="tabular-nums text-sm font-bold text-neutral-700">29.4 cm</p>
                         </div>
                         <div className="text-right">
                           <p className="text-[9px] text-neutral-500">Actual (PR)</p>
-                          <p className="font-mono text-sm font-bold text-[#005cf8]">34.2 cm</p>
+                          <p className="tabular-nums text-sm font-bold text-[#005cf8]">34.2 cm</p>
                         </div>
                       </div>
                     </div>
@@ -382,11 +382,11 @@ export const PlatformMockupSection: React.FC = () => {
                       </p>
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium text-[#111315]">Hip Thrust RM</span>
-                        <span className="font-mono font-bold text-[#C2184C]">112 kg</span>
+                        <span className="tabular-nums font-bold text-[#C2184C]">112 kg</span>
                       </div>
                       <div className="flex items-center justify-between text-xs pt-1.5 border-t border-neutral-100">
                         <span className="font-medium text-[#111315]">Sentadilla Goblet</span>
-                        <span className="font-mono font-bold text-[#4E744B]">36 kg</span>
+                        <span className="tabular-nums font-bold text-[#4E744B]">36 kg</span>
                       </div>
                     </div>
                   </div>
