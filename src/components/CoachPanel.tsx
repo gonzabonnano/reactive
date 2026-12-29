@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowRight,
   BookOpen,
   ClipboardPenLine,
   CreditCard,
@@ -8,6 +9,7 @@ import {
   EyeOff,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Plus,
   ShieldCheck,
@@ -106,12 +108,14 @@ interface CoachPanelProps {
   onOpenClientByDni: (dni: string) => void;
   onClientDataChanged?: (dni: string) => void;
   onCoachLoggedIn?: () => void;
+  onAuthStateChange?: (isAuthenticated: boolean) => void;
 }
 
 export const CoachPanel: React.FC<CoachPanelProps> = ({
   onOpenClientByDni,
   onClientDataChanged,
   onCoachLoggedIn,
+  onAuthStateChange,
 }) => {
   const [sessionReady, setSessionReady] = useState(false);
   const [activeCoach, setActiveCoach] = useState<CoachAccount | null>(null);
@@ -125,6 +129,11 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       // Ignore storage errors
     }
   }, [subTab]);
+
+  useEffect(() => {
+    if (!sessionReady) return;
+    onAuthStateChange?.(Boolean(activeCoach));
+  }, [sessionReady, activeCoach, onAuthStateChange]);
 
   // Login form
   const [loginUser, setLoginUser] = useState('');
@@ -628,7 +637,8 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   if (!sessionReady) {
     return (
-      <div className="bg-white border border-neutral-200 p-10 text-center text-sm text-neutral-500">
+      <div className="w-full max-w-sm mx-auto rounded-2xl bg-[#0E1014]/90 border border-white/12 p-8 text-center text-sm text-neutral-300 shadow-2xl font-sans">
+        <Loader2 className="w-5 h-5 animate-spin text-[#6EA8FF] mx-auto mb-2.5" />
         Verificando acceso...
       </div>
     );
@@ -636,28 +646,40 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   if (!activeCoach) {
     return (
-      <div className="max-w-md mx-auto bg-white border border-neutral-200 shadow-sm">
-        <div className="h-1 bg-[#005cf8]" />
+      <div className="w-full max-w-md mx-auto rounded-2xl bg-[#0E1014]/92 backdrop-blur-xl text-white border border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden font-sans">
+        <div
+          aria-hidden="true"
+          className="h-[2px] w-full bg-gradient-to-r from-[#005cf8] via-white/30 to-[#C2184C]"
+        />
         <div className="p-7 sm:p-8">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 bg-[#0A0A0C] text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="font-sheet italic text-2xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
-                Panel de Coaches
-              </h2>
-              <p className="text-xs text-neutral-500 mt-1">
-                Acceso exclusivo para dirección y entrenadores
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-3 mb-6">
+            <img
+              src="/assets/brand/reactive_logo_white.png"
+              alt="REACTIVE"
+              className="h-6 sm:h-7 w-auto object-contain"
+            />
+            <span className="w-9 h-9 rounded-xl bg-[#005cf8]/15 border border-[#005cf8]/30 text-[#6EA8FF] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+          </div>
+
+          <div className="mb-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6EA8FF]">
+              Dirección y entrenadores
+            </p>
+            <h1 className="mt-1.5 text-2xl sm:text-[26px] font-bold tracking-[-0.03em] text-white leading-tight">
+              Panel de Coaches
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-neutral-400">
+              Ingresá con tu usuario y contraseña para gestionar el club.
+            </p>
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
               <label
                 htmlFor="coach-login-user"
-                className="block text-xs font-semibold text-neutral-700 mb-1"
+                className="block text-xs font-medium text-neutral-300 mb-1.5"
               >
                 Usuario
               </label>
@@ -669,14 +691,14 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                 value={loginUser}
                 onChange={(e) => setLoginUser(e.target.value)}
                 placeholder="admin"
-                className="w-full h-11 px-3 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
+                className="w-full h-12 px-4 rounded-xl bg-[#0A0A0C] border border-white/15 focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/25 focus:outline-none text-sm text-white placeholder:text-neutral-500 transition-colors"
               />
             </div>
 
             <div>
               <label
                 htmlFor="coach-login-pass"
-                className="block text-xs font-semibold text-neutral-700 mb-1"
+                className="block text-xs font-medium text-neutral-300 mb-1.5"
               >
                 Contraseña
               </label>
@@ -689,13 +711,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                   value={loginPass}
                   onChange={(e) => setLoginPass(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full h-11 px-3 pr-10 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
+                  className="w-full h-12 px-4 pr-11 rounded-xl bg-[#0A0A0C] border border-white/15 focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/25 focus:outline-none text-sm text-white placeholder:text-neutral-500 transition-colors"
                 />
                 <button
                   type="button"
                   onClick={() => setShowLoginPass((v) => !v)}
                   aria-label={showLoginPass ? 'Ocultar contraseña' : 'Ver contraseña'}
-                  className="absolute right-0 top-0 h-11 w-10 flex items-center justify-center text-neutral-400 hover:text-neutral-700"
+                  className="absolute right-0 top-0 h-12 w-11 flex items-center justify-center text-neutral-400 hover:text-white transition-colors"
                 >
                   {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -703,7 +725,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             </div>
 
             {loginError && (
-              <p className="text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2">
+              <p
+                className="rounded-xl text-xs font-medium text-[#FCA5A5] bg-red-500/10 border border-red-500/35 px-3.5 py-2.5"
+                role="alert"
+              >
                 {loginError}
               </p>
             )}
@@ -711,17 +736,26 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             <button
               type="submit"
               disabled={loginBusy}
-              className="w-full h-11 bg-[#005cf8] text-white text-sm font-semibold hover:bg-[#004ad1] transition-colors disabled:opacity-60"
+              className="w-full h-12 rounded-xl bg-[#005cf8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#004ad1] transition-colors disabled:opacity-60"
             >
-              {loginBusy ? 'Ingresando...' : 'Ingresar al panel'}
+              {loginBusy ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Ingresando...
+                </>
+              ) : (
+                <>
+                  Ingresar al panel
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
           </form>
 
-          <p className="mt-5 pt-4 border-t border-neutral-100 text-[11px] text-neutral-500 leading-relaxed">
-            Acceso inicial de superadmin: usuario{' '}
-            <strong className="font-mono text-[#111315]">admin</strong> y contraseña{' '}
-            <strong className="font-mono text-[#111315]">admin</strong>. Podés cambiarla y
-            sumar nuevos coaches desde <strong className="text-[#111315]">Coaches y clave</strong>.
+          <p className="mt-6 pt-4 border-t border-white/10 text-[11px] text-neutral-400 leading-relaxed">
+            Acceso inicial: usuario <strong className="text-white font-semibold">admin</strong> y
+            contraseña <strong className="text-white font-semibold">admin</strong>. Podés cambiarla
+            desde <strong className="text-white font-semibold">Coach y claves</strong>.
           </p>
         </div>
       </div>
@@ -729,34 +763,43 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   }
 
   return (
-    <div className="space-y-5 print:space-y-0">
+    <div className="space-y-5 print:space-y-0 font-sans">
       {/* Header Toolbar & Practical Top Navigation */}
-      <section className="no-print bg-white border border-neutral-200 rounded-md overflow-hidden shadow-xs">
-        <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-sheet italic text-2xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
-              Panel de Coaches
-            </h2>
-            <p className="text-xs text-neutral-500 mt-1">
-              {activeCoach.fullName} · @{activeCoach.username} ·{' '}
-              {activeCoach.role === 'superadmin' ? 'Superadmin' : 'Coach'}
-            </p>
+      <section className="no-print bg-[#0A0A0C] text-white border border-white/10 rounded-2xl overflow-hidden shadow-lg">
+        <div
+          aria-hidden="true"
+          className="h-[2px] w-full bg-gradient-to-r from-[#005cf8] via-white/30 to-[#C2184C]"
+        />
+        <div className="px-5 sm:px-6 pt-5 pb-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <span className="hidden sm:flex w-10 h-10 rounded-xl bg-[#005cf8]/15 border border-[#005cf8]/30 text-[#6EA8FF] items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] text-white leading-tight truncate">
+                Panel de Coaches
+              </h2>
+              <p className="text-xs text-neutral-400 mt-0.5 truncate">
+                {activeCoach.fullName} · @{activeCoach.username} ·{' '}
+                {activeCoach.role === 'superadmin' ? 'Superadmin' : 'Coach'}
+              </p>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={handleLogoutCoach}
-            className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-200 rounded-md text-xs font-medium text-neutral-600 hover:text-[#111315] hover:border-neutral-400 whitespace-nowrap shrink-0 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 hover:text-white whitespace-nowrap shrink-0 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
             Salir
           </button>
         </div>
 
-        {/* Clean Single-Row Section Tabs matching reference executive navigation */}
+        {/* Clean Single-Row Section Tabs */}
         <nav
           aria-label="Secciones del panel de coaches"
-          className="px-5 border-t border-neutral-200 flex items-center gap-1 sm:gap-2 overflow-x-auto bg-[#FAFAFA]"
+          className="px-4 sm:px-5 py-2 border-t border-white/10 flex items-center gap-1.5 overflow-x-auto bg-[#111318]"
         >
           {(
             [
@@ -785,13 +828,13 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
                     setDirectoryFilter('all');
                   }
                 }}
-                className={`relative inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'border-[#005cf8] text-[#111315] font-semibold'
-                    : 'border-transparent text-neutral-500 hover:text-[#111315]'
+                    ? 'bg-[#005cf8] text-white font-semibold shadow-sm'
+                    : 'text-neutral-400 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#005cf8]' : ''}`} />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{item.label}</span>
               </button>
             );
@@ -801,7 +844,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
       {feedback && (
         <div
-          className={`no-print px-4 py-3 text-xs font-medium border ${
+          className={`no-print rounded-xl px-4 py-3 text-xs font-medium border ${
             feedback.type === 'ok'
               ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
               : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'

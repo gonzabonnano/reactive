@@ -159,25 +159,25 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
     hoveredIdx !== null ? chartData.points[hoveredIdx] || null : null;
 
   return (
-    <div className="space-y-5">
-      {/* Top Quick Search Bar (matching reference executive layout) */}
+    <div className="space-y-5 font-sans">
+      {/* Top Quick Search Bar */}
       <div className="relative">
         <div className="relative">
-          <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-neutral-400 absolute left-4 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar personas por nombre, DNI o plan..."
             aria-label="Buscar alumnos"
-            className="w-full h-11 pl-10 pr-10 bg-white border border-neutral-200 rounded-md text-sm text-[#111315] placeholder:text-neutral-400 focus:outline-none focus:border-[#005cf8] shadow-xs"
+            className="w-full h-12 pl-11 pr-11 bg-white border border-neutral-200/90 rounded-2xl text-sm text-[#111315] placeholder:text-neutral-400 focus:outline-none focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/15 shadow-xs transition-all"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Limpiar búsqueda"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-[#111315]"
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:text-[#111315] hover:bg-neutral-100 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -185,22 +185,22 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
         </div>
 
         {searchQuery.trim() && (
-          <div className="mt-1.5 bg-white border border-neutral-200 rounded-md shadow-lg divide-y divide-neutral-100 overflow-hidden">
+          <div className="mt-2 bg-white border border-neutral-200 rounded-2xl shadow-lg divide-y divide-neutral-100 overflow-hidden">
             {searchResults.length === 0 ? (
-              <p className="px-4 py-3 text-xs text-neutral-500">
+              <p className="px-4 py-3.5 text-xs text-neutral-500">
                 No encontramos alumnos que coincidan con &ldquo;{searchQuery}&rdquo;.
               </p>
             ) : (
               searchResults.map((c) => (
                 <div
                   key={c.dni}
-                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-neutral-50"
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-neutral-50 transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#111315] truncate">
                       {c.fullName}
                     </p>
-                    <p className="text-xs text-neutral-500 font-mono tabular-nums">
+                    <p className="text-xs text-neutral-500 tabular-nums">
                       DNI {c.dni} · {getPaymentStatusLabel(c.paymentStatus)}
                     </p>
                   </div>
@@ -210,7 +210,7 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
                       onClick={() =>
                         onNavigateTab('rutinas', { clientDni: c.dni })
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-neutral-300 bg-white text-[#111315] hover:border-[#005cf8] hover:text-[#005cf8] transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border border-neutral-200 bg-white text-[#111315] hover:border-[#005cf8] hover:text-[#005cf8] transition-colors whitespace-nowrap"
                     >
                       <ClipboardPenLine className="w-3.5 h-3.5" />
                       Planificar
@@ -218,7 +218,7 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenClientByDni(c.dni)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#0A0A0C] text-white hover:bg-[#005cf8] transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#0A0A0C] text-white hover:bg-[#005cf8] transition-colors whitespace-nowrap"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       Ver ficha
@@ -231,27 +231,30 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
         )}
       </div>
 
-      {/* 2-Column KPI Cards with Signature Header Strip (Cobalt Blue primary + Obsidian Black secondary) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {/* Card 1: Socios Activos (Cobalt Blue Header) */}
+      {/* KPI Grid with clean architectural hierarchy */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* Card 1: Socios Activos (Primary Cobalt Highlight) */}
         <button
           type="button"
           onClick={() => onNavigateTab('alumnos', { clientFilter: 'all' })}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#005cf8] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+          className="group text-left bg-[#0A0A0C] text-white border border-white/10 hover:border-[#005cf8] rounded-2xl overflow-hidden shadow-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
         >
-          <div className="bg-[#005cf8] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Socios Activos
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/75 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex items-baseline justify-center gap-2.5">
-            <span className="font-mono tabular-nums text-4xl font-extrabold text-[#111315] leading-none">
-              {metrics.activeCount}
-            </span>
-            <span className="text-xs font-mono tabular-nums font-bold text-[#16A34A]">
-              {metrics.paidPct}% al día
-            </span>
+          <div className="h-[3px] w-full bg-[#005cf8]" />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#6EA8FF]">
+                Socios Activos
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-500 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex items-baseline gap-2.5">
+              <span className="tabular-nums text-4xl font-bold tracking-[-0.03em] text-white leading-none">
+                {metrics.activeCount}
+              </span>
+              <span className="text-xs tabular-nums font-semibold text-emerald-400">
+                {metrics.paidPct}% al día
+              </span>
+            </div>
           </div>
         </button>
 
@@ -259,44 +262,53 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
         <button
           type="button"
           onClick={() => onNavigateTab('pagos')}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#0A0A0C] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+          className="group text-left bg-white border border-neutral-200/90 hover:border-[#0A0A0C] rounded-2xl overflow-hidden shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
         >
-          <div className="bg-[#0A0A0C] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Socios con Cuota Vencida
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/60 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex items-baseline justify-center gap-2.5">
-            <span
-              className={`font-mono tabular-nums text-4xl font-extrabold leading-none ${
-                metrics.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#111315]'
-              }`}
-            >
-              {metrics.overdueCount}
-            </span>
-            <span className="text-xs font-medium text-neutral-500">
-              {metrics.overdueCount === 0 ? 'Sin atrasos' : 'En mora'}
-            </span>
+          <div className={`h-[3px] w-full ${metrics.overdueCount > 0 ? 'bg-[#DC2626]' : 'bg-neutral-200'}`} />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Cuota Vencida
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#111315] group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex items-baseline gap-2.5">
+              <span
+                className={`tabular-nums text-4xl font-bold tracking-[-0.03em] leading-none ${
+                  metrics.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#111315]'
+                }`}
+              >
+                {metrics.overdueCount}
+              </span>
+              <span className="text-xs font-medium text-neutral-500">
+                {metrics.overdueCount === 0 ? 'Sin atrasos' : 'En mora'}
+              </span>
+            </div>
           </div>
         </button>
 
-        {/* Card 3: Socios Suspendidos */}
+        {/* Card 3: Pagos & Caja Neta del Mes */}
         <button
           type="button"
-          onClick={() => onNavigateTab('alumnos', { clientFilter: 'suspendido' })}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#0A0A0C] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+          onClick={() => onNavigateTab('pagos')}
+          className="group text-left bg-white border border-neutral-200/90 hover:border-[#005cf8] rounded-2xl overflow-hidden shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
         >
-          <div className="bg-[#0A0A0C] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Socios Suspendidos
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/60 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex items-baseline justify-center gap-2">
-            <span className="font-mono tabular-nums text-4xl font-extrabold text-[#111315] leading-none">
-              {metrics.suspendedCount}
-            </span>
+          <div className="h-[3px] w-full bg-[#16A34A]" />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Pagos · {currentMonthLabel}
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#111315] group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <span className="tabular-nums text-4xl font-bold tracking-[-0.03em] text-[#111315] leading-none">
+                {metrics.paidCount}
+              </span>
+              <span className="text-xs tabular-nums font-semibold text-[#16A34A]">
+                {formatCurrency(metrics.netCaja, 'ARS')} neto
+              </span>
+            </div>
           </div>
         </button>
 
@@ -304,75 +316,84 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
         <button
           type="button"
           onClick={() => onNavigateTab('alumnos', { clientFilter: 'por_vencer' })}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#0A0A0C] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+          className="group text-left bg-white border border-neutral-200/90 hover:border-[#0A0A0C] rounded-2xl overflow-hidden shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
         >
-          <div className="bg-[#0A0A0C] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Socios Pendientes
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/60 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex items-baseline justify-center gap-2">
-            <span
-              className={`font-mono tabular-nums text-4xl font-extrabold leading-none ${
-                metrics.pendingCount > 0 ? 'text-[#D97706]' : 'text-[#111315]'
-              }`}
-            >
-              {metrics.pendingCount}
-            </span>
+          <div className={`h-[3px] w-full ${metrics.pendingCount > 0 ? 'bg-[#D97706]' : 'bg-neutral-200'}`} />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Pendientes
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#111315] group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span
+                className={`tabular-nums text-4xl font-bold tracking-[-0.03em] leading-none ${
+                  metrics.pendingCount > 0 ? 'text-[#D97706]' : 'text-[#111315]'
+                }`}
+              >
+                {metrics.pendingCount}
+              </span>
+              <span className="text-xs font-medium text-neutral-500">Por vencer</span>
+            </div>
           </div>
         </button>
 
-        {/* Card 5: Socios Totales Históricos */}
+        {/* Card 5: Socios Suspendidos */}
+        <button
+          type="button"
+          onClick={() => onNavigateTab('alumnos', { clientFilter: 'suspendido' })}
+          className="group text-left bg-white border border-neutral-200/90 hover:border-[#0A0A0C] rounded-2xl overflow-hidden shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+        >
+          <div className="h-[3px] w-full bg-neutral-200" />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Suspendidos
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#111315] group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="tabular-nums text-4xl font-bold tracking-[-0.03em] text-[#111315] leading-none">
+                {metrics.suspendedCount}
+              </span>
+              <span className="text-xs font-medium text-neutral-500">Inactivos</span>
+            </div>
+          </div>
+        </button>
+
+        {/* Card 6: Socios Totales Históricos */}
         <button
           type="button"
           onClick={() => onNavigateTab('alumnos', { clientFilter: 'all' })}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#0A0A0C] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+          className="group text-left bg-white border border-neutral-200/90 hover:border-[#0A0A0C] rounded-2xl overflow-hidden shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
         >
-          <div className="bg-[#0A0A0C] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Socios Totales Registrados
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/60 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex items-baseline justify-center gap-2">
-            <span className="font-mono tabular-nums text-4xl font-extrabold text-[#111315] leading-none">
-              {metrics.totalClients}
-            </span>
-          </div>
-        </button>
-
-        {/* Card 6: Pagos & Caja Neta del Mes */}
-        <button
-          type="button"
-          onClick={() => onNavigateTab('pagos')}
-          className="group text-left bg-white border border-neutral-200 hover:border-[#0A0A0C] rounded-md overflow-hidden shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
-        >
-          <div className="bg-[#0A0A0C] px-4 py-2.5 flex items-center justify-between">
-            <span className="font-sheet italic font-bold uppercase tracking-wider text-sm text-white">
-              Pagos de {currentMonthLabel}
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-white/60 group-hover:translate-x-0.5 transition-transform" />
-          </div>
-          <div className="px-4 py-6 flex flex-wrap items-baseline justify-center gap-x-2.5 gap-y-1">
-            <span className="font-mono tabular-nums text-3xl sm:text-4xl font-extrabold text-[#111315] leading-none">
-              {metrics.paidCount}
-            </span>
-            <span className="text-xs font-mono tabular-nums font-bold text-[#16A34A]">
-              {formatCurrency(metrics.netCaja, 'ARS')} neto
-            </span>
+          <div className="h-[3px] w-full bg-[#0A0A0C]" />
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                Total Registrados
+              </span>
+              <ArrowRight className="w-4 h-4 text-neutral-400 group-hover:text-[#111315] group-hover:translate-x-0.5 transition-all" />
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className="tabular-nums text-4xl font-bold tracking-[-0.03em] text-[#111315] leading-none">
+                {metrics.totalClients}
+              </span>
+              <span className="text-xs font-medium text-neutral-500">Alumnos</span>
+            </div>
           </div>
         </button>
       </div>
 
-      {/* Monthly Trend Area Chart (matching "Activos mensuales" section from reference) */}
-      <section className="bg-white border border-neutral-200 rounded-md p-5 space-y-4 shadow-xs">
+      {/* Monthly Trend Area Chart */}
+      <section className="bg-white border border-neutral-200/90 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-sheet italic text-xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
+            <h3 className="text-lg font-bold tracking-[-0.02em] text-[#111315] leading-snug">
               {chartMetric === 'active' ? 'Activos mensuales' : 'Ingresos netos mensuales'}
             </h3>
-            <p className="text-xs text-neutral-500 mt-1">
+            <p className="text-xs text-neutral-500 mt-0.5">
               {activeHoverPoint
                 ? `${activeHoverPoint.label}: ${
                     chartMetric === 'active'
@@ -383,13 +404,13 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-neutral-100 rounded-md border border-neutral-200">
+          <div className="flex items-center gap-1 p-1 bg-neutral-100 rounded-xl border border-neutral-200/80">
             <button
               type="button"
               onClick={() => setChartMetric('active')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 chartMetric === 'active'
-                  ? 'bg-[#0A0A0C] text-white font-semibold'
+                  ? 'bg-[#0A0A0C] text-white font-semibold shadow-xs'
                   : 'text-neutral-600 hover:text-[#111315]'
               }`}
             >
@@ -398,9 +419,9 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
             <button
               type="button"
               onClick={() => setChartMetric('revenue')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 chartMetric === 'revenue'
-                  ? 'bg-[#005cf8] text-white font-semibold'
+                  ? 'bg-[#005cf8] text-white font-semibold shadow-xs'
                   : 'text-neutral-600 hover:text-[#111315]'
               }`}
             >
@@ -442,7 +463,7 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
                   x={chartData.padLeft - 8}
                   y={tick.y + 4}
                   textAnchor="end"
-                  className="fill-neutral-400 text-[10px] font-mono"
+                  className="fill-neutral-400 text-[10px] tabular-nums"
                 >
                   {chartMetric === 'revenue' && tick.val >= 1000
                     ? `${Math.round(tick.val / 1000)}k`

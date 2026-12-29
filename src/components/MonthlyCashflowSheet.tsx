@@ -30,6 +30,7 @@ import {
   MonthlyLedgerEntry,
   PaymentStatus,
 } from '../types';
+import { GoogleSheetsSyncBar } from './GoogleSheetsSyncBar';
 
 interface MonthlyCashflowSheetProps {
   clients: ClientProfile[];
@@ -99,6 +100,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const saveTimerRef = React.useRef<number | null>(null);
   const paymentTimerRef = React.useRef<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [sheetsChangeVersion, setSheetsChangeVersion] = useState(0);
   const [showExpenses, setShowExpenses] = useState(false);
   const [newExpConcept, setNewExpConcept] = useState('');
   const [newExpAmount, setNewExpAmount] = useState('');
@@ -196,6 +198,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     methodType: 'POST' | 'PUT' = 'PUT',
   ) => {
     setLedger(next);
+    setSheetsChangeVersion((v) => v + 1);
     flushLedgerToD1(next, immediate, methodType);
   };
 
@@ -331,6 +334,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
       expenses: ledger.expenses.filter((e) => e.id !== id),
     };
     setLedger(next);
+    setSheetsChangeVersion((v) => v + 1);
     void deleteMonthlyExpenseFromD1(activeMonth.key, id).catch(() => undefined);
   };
 
@@ -547,6 +551,13 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
           </div>
         )}
       </section>
+
+      {/* Google Sheets Auto-Sync Integration */}
+      <GoogleSheetsSyncBar
+        ledger={ledger}
+        clients={clients}
+        changeVersion={sheetsChangeVersion}
+      />
 
       {/* Search & Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -188,6 +188,7 @@ function AppContent() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(initialNav.viewMode);
+  const [coachAuthed, setCoachAuthed] = useState(false);
   const [previewingAsCoach, setPreviewingAsCoach] = useState(initialNav.previewingAsCoach);
   const [previewDni, setPreviewDni] = useState<string | null>(initialNav.previewDni);
   const [restoringSession, setRestoringSession] = useState<boolean>(() => {
@@ -535,39 +536,82 @@ function AppContent() {
   // Coach standalone screen (mutually exclusive from any student session)
   if (viewMode === 'coach') {
     return (
-      <div className="min-h-screen bg-[#F6F7F8] print:min-h-0 print:bg-white">
-        <header className="no-print bg-[#0A0A0C] border-b border-white/10 px-6 py-3.5">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
+      <div
+        className={`relative min-h-screen flex flex-col font-sans print:min-h-0 print:bg-white ${
+          coachAuthed ? 'bg-[#F4F5F7] text-[#111315]' : 'bg-[#0A0A0C] text-white overflow-hidden'
+        }`}
+      >
+        {!coachAuthed && (
+          <>
+            <img
+              src="/src/assets/images/hero_reactive_studio_1798297617805.jpg"
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="no-print pointer-events-none absolute inset-0 w-full h-full object-cover object-center opacity-20"
+            />
+            <div
+              aria-hidden="true"
+              className="no-print pointer-events-none absolute inset-0 bg-gradient-to-br from-[#0A0A0C]/95 via-[#0A0A0C]/88 to-[#0A0A0C]/95"
+            />
+            <div
+              aria-hidden="true"
+              className="no-print pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[520px] h-[360px] rounded-full bg-[#005cf8]/18 blur-3xl"
+            />
+          </>
+        )}
+
+        <header
+          className={`no-print relative z-20 pt-safe border-b ${
+            coachAuthed
+              ? 'bg-[#0A0A0C] border-white/10'
+              : 'bg-[#0A0A0C]/75 backdrop-blur-md border-white/10'
+          }`}
+        >
+          <div className="max-w-6xl mx-auto px-5 sm:px-6 h-[68px] flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => setViewMode('home')}
-              className="flex items-center gap-2.5 shrink-0"
+              className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] rounded-lg"
               aria-label="REACTIVE Club de Entrenamiento - Inicio"
             >
-              <img src="/assets/brand/reactive_logo_white.png" alt="REACTIVE Club de Entrenamiento" className="h-7 sm:h-8 w-auto object-contain" />
+              <img
+                src="/assets/brand/reactive_logo_white.png"
+                alt="REACTIVE Club de Entrenamiento"
+                className="h-7 sm:h-8 w-auto object-contain"
+              />
             </button>
-            <div className="flex items-center gap-6 shrink-0">
+            <div className="flex items-center gap-3 sm:gap-4 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode('home')}
-                className="text-sm font-medium text-neutral-300 hover:text-white whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
               >
+                <ArrowLeft className="w-4 h-4" />
                 Inicio
               </button>
               <button
                 type="button"
                 onClick={goToStudentPortal}
-                className="px-3.5 py-2 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 Portal Alumnos
               </button>
             </div>
           </div>
         </header>
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 print:max-w-none print:m-0 print:p-0">
+
+        <main
+          className={`relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 print:max-w-none print:m-0 print:p-0 ${
+            coachAuthed
+              ? 'py-6 sm:py-8 flex-1'
+              : 'py-10 sm:py-16 flex-1 flex items-center justify-center'
+          }`}
+        >
           <CoachPanel
             onOpenClientByDni={(dni) => handleLookupDni(dni, false, false, false, true)}
             onCoachLoggedIn={() => clearStudentSession()}
+            onAuthStateChange={setCoachAuthed}
           />
         </main>
       </div>
