@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
   ArrowLeft,
   ChevronRight,
   CreditCard,
@@ -638,7 +637,6 @@ function AppContent() {
       {activeTab === 'inicio' && (
         <StudentHomeView
           attendanceLogs={attendanceLogs}
-          routines={routines}
           savingDate={savingAttendanceDate}
           onMarkDate={handleMarkAttendance}
           onUnmarkDate={handleUnmarkAttendance}
@@ -681,53 +679,41 @@ function AppContent() {
                       id: 'rutina',
                       label: 'RUTINA',
                       subtitle: 'Planificación diaria',
-                      icon: KettlebellIcon,
                     },
                     {
                       id: 'progreso',
                       label: 'PROGRESOS',
                       subtitle: 'Cargas y récords',
-                      icon: TrendingUp,
                     },
                     {
                       id: 'composicion',
                       label: 'COMPOSICIÓN CORPORAL',
                       subtitle: 'Peso y antropometría',
-                      icon: Activity,
                     },
                     {
                       id: 'pagos',
                       label: 'PAGOS',
                       subtitle: 'Cuotas y vencimientos',
-                      icon: CreditCard,
                     },
                   ] as const
-                ).map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className="group text-left bg-[#0A0A0C] hover:bg-[#12151B] text-white border border-white/10 hover:border-[#005cf8]/70 rounded-[5px] p-4 transition-colors shadow-sm flex flex-col justify-between gap-3 min-h-[104px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="w-9 h-9 rounded-[5px] bg-[#005cf8]/15 border border-[#005cf8]/40 flex items-center justify-center text-[#6EA8FF] group-hover:bg-[#005cf8] group-hover:text-white group-hover:border-[#005cf8] transition-colors shrink-0">
-                          <Icon className="w-4 h-4" />
-                        </span>
-                        <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-white transition-colors shrink-0" />
-                      </div>
-                      <div>
-                        <p className="font-sheet italic font-extrabold uppercase tracking-wider text-sm sm:text-base text-white leading-tight">
-                          {item.label}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-neutral-400 leading-snug">
-                          {item.subtitle}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className="group text-left bg-[#0A0A0C] hover:bg-[#12151B] text-white border border-white/10 hover:border-[#005cf8]/70 rounded-[5px] p-4 transition-colors shadow-sm flex items-center justify-between gap-2 min-h-[76px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8]"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-sheet italic font-extrabold uppercase tracking-wider text-sm sm:text-base text-white leading-tight">
+                        {item.label}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-neutral-400 leading-snug">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-neutral-500 group-hover:text-white transition-colors shrink-0" />
+                  </button>
+                ))}
               </div>
             </section>
           </div>

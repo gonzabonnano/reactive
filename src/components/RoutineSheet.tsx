@@ -430,6 +430,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
 
 interface InteractiveDayViewProps extends DaySheetContentProps {
   selectedWeek: string;
+  onTriggerPrint?: () => void;
 }
 
 const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
@@ -439,6 +440,7 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
   weightLogs,
   onSaveWeightRow,
   onOpenExercise,
+  onTriggerPrint,
   savingKey,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
@@ -612,9 +614,21 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
     <div className="space-y-6">
       {/* Training Blocks: Colored Block Header + Vertical Line Connector + Floating White Exercise Cards */}
       <div className="space-y-7">
-        {day.blocks.map((block) => (
+        {day.blocks.length === 0 && onTriggerPrint && (
+          <div className="flex justify-end px-0.5">
+            <button
+              type="button"
+              onClick={onTriggerPrint}
+              className="group inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-300/90 bg-white/90 hover:bg-white hover:border-[#005cf8]/60 text-xs font-medium text-neutral-600 hover:text-[#111315] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#005cf8] transition-colors" />
+              Imprimir PDF
+            </button>
+          </div>
+        )}
+        {day.blocks.map((block, blockIndex) => (
           <section key={block.id} className="space-y-3">
-            {/* Block Header Row: Colored Block Pill left + Exercise Count right */}
+            {/* Block Header Row: Colored Block Pill left + Subtle PDF Print Button on first block */}
             <div className="flex items-center justify-between gap-3 px-0.5">
               <span
                 className="inline-flex items-center px-3 py-1 rounded-md text-white font-sheet italic text-lg sm:text-xl font-extrabold uppercase tracking-wider leading-none shadow-xs"
@@ -622,10 +636,16 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
               >
                 {block.label}
               </span>
-              <span className="text-xs font-medium text-neutral-500">
-                {block.exercises.length}{' '}
-                {block.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
-              </span>
+              {blockIndex === 0 && onTriggerPrint && (
+                <button
+                  type="button"
+                  onClick={onTriggerPrint}
+                  className="group inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-300/90 bg-white/90 hover:bg-white hover:border-[#005cf8]/60 text-xs font-medium text-neutral-600 hover:text-[#111315] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#005cf8] transition-colors" />
+                  Imprimir PDF
+                </button>
+              )}
             </div>
 
             {/* Exercises Stack with Continuous Colored Vertical Line & Week Checkmarks */}
@@ -879,6 +899,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   onOpenExercise,
   printScope,
   onChangePrintScope,
+  onTriggerPrint,
   showPdfPreview = false,
   onClosePdfPreview,
   savingKey,
@@ -940,15 +961,27 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
       {/* Interactive On-Screen Sheet */}
       <div className="no-print">
         {isCoverActive ? (
-          <PlanCoverSheet
-            client={client}
-            cover={cover}
-            routines={routines}
-            sessionChecks={sessionChecks}
-            onToggleCheck={handleToggleCheck}
-            onSelectDay={onSelectDay}
-            showCoverTable={false}
-          />
+          <div className="space-y-3">
+            <div className="flex justify-end px-0.5">
+              <button
+                type="button"
+                onClick={onTriggerPrint}
+                className="group inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-300/90 bg-white/90 hover:bg-white hover:border-[#005cf8]/60 text-xs font-medium text-neutral-600 hover:text-[#111315] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#005cf8] transition-colors" />
+                Imprimir PDF
+              </button>
+            </div>
+            <PlanCoverSheet
+              client={client}
+              cover={cover}
+              routines={routines}
+              sessionChecks={sessionChecks}
+              onToggleCheck={handleToggleCheck}
+              onSelectDay={onSelectDay}
+              showCoverTable={false}
+            />
+          </div>
         ) : (
           activeDay && (
             <div className="space-y-4">
@@ -959,6 +992,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                 weightLogs={weightLogs}
                 onSaveWeightRow={onSaveWeightRow}
                 onOpenExercise={onOpenExercise}
+                onTriggerPrint={onTriggerPrint}
                 savingKey={savingKey}
                 lastSavedKey={lastSavedKey}
               />

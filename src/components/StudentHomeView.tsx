@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarDays, Check, ChevronRight, Flame } from 'lucide-react';
-import { AttendanceRecord, RoutineDay } from '../types';
+import { AttendanceRecord } from '../types';
 import {
   buildCurrentWeekStrip,
   calculateWeeklyStreak,
@@ -11,7 +11,6 @@ import { StreakCalendarModal } from './StreakCalendarModal';
 
 interface StudentHomeViewProps {
   attendanceLogs: AttendanceRecord[];
-  routines: RoutineDay[];
   savingDate: string | null;
   onMarkDate: (
     date: string,
@@ -22,7 +21,6 @@ interface StudentHomeViewProps {
 
 export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   attendanceLogs,
-  routines,
   savingDate,
   onMarkDate,
   onUnmarkDate,
@@ -91,11 +89,9 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
             <button
               type="button"
               onClick={() => openCalendar(todayIso)}
-              className="group text-left flex items-center gap-2 sm:gap-3 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] rounded-xl p-1 -m-1"
+              className="group text-left flex items-center gap-2 sm:gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] rounded-xl p-1 -m-1"
             >
-              <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-[#005cf8]/15 border border-[#005cf8]/40 flex items-center justify-center shrink-0 group-hover:border-[#005cf8] transition-colors">
-                <Flame className="w-4 h-4 sm:w-5 sm:h-5 text-[#6EA8FF]" />
-              </div>
+              <Flame className="w-6 h-6 sm:w-7 sm:h-7 text-[#6EA8FF] shrink-0 group-hover:scale-105 transition-transform" />
               <div>
                 <div className="flex items-baseline gap-1 sm:gap-1.5">
                   <span className="font-sheet italic font-extrabold text-2xl sm:text-4xl leading-none text-white tabular-nums">
@@ -173,7 +169,6 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
       {calendarOpen && (
         <StreakCalendarModal
           attendanceLogs={attendanceLogs}
-          routines={routines}
           initialSelectedDate={calendarInitialDate}
           savingDate={savingDate}
           onMarkDate={onMarkDate}
