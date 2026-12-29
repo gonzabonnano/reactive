@@ -83,7 +83,7 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
 
         <div className="relative z-10 p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           {/* Left: Circular Editable Avatar + Member Name & Plan */}
-          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+          <div className="flex items-center gap-4 sm:gap-5 min-w-0 flex-1">
             <button
               type="button"
               onClick={onEditAvatar}
@@ -108,14 +108,14 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
               </span>
             </button>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <img
                   src="/assets/brand/reactive_logo_white.png"
                   alt="REACTIVE"
                   className="h-3.5 w-auto object-contain opacity-90"
                 />
-                <span className="text-[11px] font-mono tracking-widest uppercase text-neutral-400">
+                <span className="ml-auto text-right text-[11px] font-mono tracking-widest uppercase text-neutral-400">
                   Credencial Socio
                 </span>
               </div>

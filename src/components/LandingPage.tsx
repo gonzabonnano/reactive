@@ -233,7 +233,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       <main id="inicio" className="flex-1">
         {/* Full-Width Background Image Hero */}
-        <section className="relative w-full min-h-[580px] sm:min-h-[640px] lg:min-h-[710px] flex items-center overflow-hidden bg-[#141615]">
+        <section className="relative w-full min-h-[580px] sm:min-h-[640px] lg:min-h-[710px] flex items-end overflow-hidden bg-[#141615]">
           <img
             src={STUDIO_IMAGES.hero}
             alt="Entrenamiento semipersonalizado guiado en estudio luminoso de REACTIVE"
@@ -246,7 +246,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-hidden="true"
           />
 
-          <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 pt-28 pb-20 lg:pt-32 lg:pb-24">
+          <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-6 pt-32 pb-10 sm:pb-12 lg:pt-36 lg:pb-[58px]">
             <div className="max-w-[760px]">
               <h1
                 className="font-sans not-italic text-[36px] sm:text-[52px] lg:text-[58px] xl:text-[64px] font-extrabold uppercase leading-[0.94] tracking-[-0.04em] text-white text-balance"
