@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   ClipboardPenLine,
-  CloudUpload,
+  CreditCard,
   Eye,
   EyeOff,
   KeyRound,
+  LayoutDashboard,
   LogOut,
   Plus,
   ShieldCheck,
-  Table2,
   Trash2,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   authenticateCoach,
+  buildInitialMonthlyLedger,
   clearSessionCoach,
   cloneRoutineDaysFresh,
   getSessionCoach,
@@ -29,11 +32,10 @@ import {
   saveExerciseCatalog,
 } from '../lib/adminStore';
 import {
-  checkCloudConnection,
   clearClientWeightLogs,
+  fetchMonthlyLedgerFromD1,
   listAllClients,
   saveClientRoutineDaysToD1,
-  seedDemoDataToD1,
   upsertClient,
   upsertPayment,
 } from '../lib/gymService';
@@ -42,28 +44,62 @@ import {
   CatalogExercise,
   ClientProfile,
   CoachAccount,
+  MonthlyLedger,
   PaymentStatus,
   RoutineDay,
   TemplateFolder,
 } from '../types';
+import {
+  ClientDirectoryFilter,
+  CoachClientsDirectory,
+} from './CoachClientsDirectory';
+import {
+  CoachOverviewDashboard,
+  OverviewMonthSeriesPoint,
+} from './CoachOverviewDashboard';
 import { EvaluationsManager } from './EvaluationsManager';
+import { ExerciseCatalog } from './ExerciseCatalog';
 import { MonthlyCashflowSheet } from './MonthlyCashflowSheet';
 import { RoutineBuilder } from './RoutineBuilder';
 
-type CoachSubTab = 'caja' | 'planificar' | 'evaluaciones' | 'coaches';
+type CoachSubTab =
+  | 'resumen'
+  | 'pagos'
+  | 'alumnos'
+  | 'rutinas'
+  | 'catalogo'
+  | 'evaluaciones'
+  | 'coaches';
 
-const COACH_SUBTAB_KEY = 'rtc_coach_subtab_v1';
+const COACH_SUBTAB_KEY = 'rtc_coach_subtab_v2';
+
+const OVERVIEW_MONTHS = [
+  { key: '2026-12', shortLabel: 'Dic', label: 'DICIEMBRE' },
+  { key: '2027-01', shortLabel: 'Ene', label: 'ENERO' },
+  { key: '2027-02', shortLabel: 'Feb', label: 'FEBRERO' },
+  { key: '2027-03', shortLabel: 'Mar', label: 'MARZO' },
+  { key: '2027-04', shortLabel: 'Abr', label: 'ABRIL' },
+  { key: '2027-05', shortLabel: 'May', label: 'MAYO' },
+] as const;
 
 function loadSavedCoachSubTab(): CoachSubTab {
   try {
     const val = sessionStorage.getItem(COACH_SUBTAB_KEY);
-    if (val === 'caja' || val === 'planificar' || val === 'evaluaciones' || val === 'coaches') {
+    if (
+      val === 'resumen' ||
+      val === 'pagos' ||
+      val === 'alumnos' ||
+      val === 'rutinas' ||
+      val === 'catalogo' ||
+      val === 'evaluaciones' ||
+      val === 'coaches'
+    ) {
       return val;
     }
   } catch {
     // Ignore storage errors
   }
-  return 'caja';
+  return 'resumen';
 }
 
 interface CoachPanelProps {
@@ -97,17 +133,18 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  // Cloudflare D1 cloud availability
-  const [cloudConnected, setCloudConnected] = useState(false);
-
   // Domain state
   const [clients, setClients] = useState<ClientProfile[]>([]);
   const [catalog, setCatalog] = useState<CatalogExercise[]>([]);
   const [folders, setFolders] = useState<TemplateFolder[]>([]);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [currentLedger, setCurrentLedger] = useState<MonthlyLedger | null>(null);
+  const [monthlySeries, setMonthlySeries] = useState<OverviewMonthSeriesPoint[]>([]);
+  const [directoryFilter, setDirectoryFilter] = useState<ClientDirectoryFilter>('all');
+  const [plannerClientDni, setPlannerClientDni] = useState<string | undefined>(undefined);
 
-  // Quick Create Client Form
+  // Quick Create Client Form (used in Pagos inline modal)
   const [showCreate, setShowCreate] = useState(false);
   const [newDni, setNewDni] = useState('');
   const [newName, setNewName] = useState('');
@@ -131,10 +168,9 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [session, allCoaches, d1Ready] = await Promise.all([
+      const [session, allCoaches] = await Promise.all([
         getSessionCoach(),
         loadCoaches(),
-        checkCloudConnection(),
       ]);
       if (!mounted) return;
       setCoaches(allCoaches);
@@ -142,7 +178,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       if (session) setNextUsername(session.username);
       setCatalog(loadExerciseCatalog());
       setFolders(loadTemplateFolders());
-      setCloudConnected(d1Ready);
       setSessionReady(true);
     })();
     return () => {
@@ -154,7 +189,6 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     setLoading(true);
     try {
       const cloudList = await listAllClients();
-      setCloudConnected(true);
       setClients([...cloudList].sort((a, b) => a.fullName.localeCompare(b.fullName)));
     } catch {
       setClients(loadLocalClients());
@@ -168,6 +202,80 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       refreshClients();
     }
   }, [sessionReady, activeCoach, refreshClients]);
+
+  const refreshOverviewLedgers = useCallback(async (roster: ClientProfile[]) => {
+    const activeMonth = OVERVIEW_MONTHS[0];
+    const results = await Promise.all(
+      OVERVIEW_MONTHS.map(async (m) => {
+        const remote = await fetchMonthlyLedgerFromD1(m.key).catch(() => null);
+        const base = buildInitialMonthlyLedger(m.key, m.label, roster);
+        if (!remote) {
+          return { meta: m, ledger: null as MonthlyLedger | null, fallbackBase: base };
+        }
+        const mergedEntries = { ...base.entries };
+        for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
+          const clientMeta = base.entries[dni];
+          mergedEntries[dni] = {
+            ...(clientMeta || remoteEntry),
+            ...remoteEntry,
+            clientName: clientMeta?.clientName || remoteEntry.clientName,
+            dueDay: clientMeta?.dueDay || remoteEntry.dueDay,
+          };
+        }
+        const merged: MonthlyLedger = {
+          monthKey: m.key,
+          monthLabel: m.label,
+          entries: mergedEntries,
+          expenses: Array.isArray(remote.expenses) ? remote.expenses : [],
+          updatedAt: remote.updatedAt,
+        };
+        return { meta: m, ledger: merged, fallbackBase: base };
+      }),
+    );
+
+    const decEntry = results.find((r) => r.meta.key === activeMonth.key);
+    setCurrentLedger(decEntry?.ledger || decEntry?.fallbackBase || null);
+
+    setMonthlySeries(
+      results.map(({ meta, ledger, fallbackBase }) => {
+        const activeLedger = ledger || (meta.key === activeMonth.key ? fallbackBase : null);
+        if (!activeLedger) {
+          return {
+            key: meta.key,
+            shortLabel: meta.shortLabel,
+            label: meta.label,
+            paidCount: 0,
+            activeCount: 0,
+            netCashflow: 0,
+          };
+        }
+        const entries = Object.values(activeLedger.entries);
+        const paidCount = entries.filter((e) => e.status === 'PAGO').length;
+        const activeCount = entries.filter((e) => e.status !== 'SUSPENDE').length;
+        const gross = entries.reduce(
+          (sum, e) => sum + (Number(e.cashAmount) || 0) + (Number(e.transferAmount) || 0),
+          0,
+        );
+        const expenses = activeLedger.expenses.reduce(
+          (sum, x) => sum + (Number(x.amount) || 0),
+          0,
+        );
+        return {
+          key: meta.key,
+          shortLabel: meta.shortLabel,
+          label: meta.label,
+          paidCount,
+          activeCount,
+          netCashflow: gross - expenses,
+        };
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!activeCoach || subTab !== 'resumen') return;
+    void refreshOverviewLedgers(clients);
+  }, [activeCoach, clients, subTab, refreshOverviewLedgers]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,7 +292,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       setActiveCoach(coach);
       setNextUsername(coach.username);
       setLoginPass('');
-      setSubTab('caja');
+      setSubTab('resumen');
       setFeedback(null);
       onCoachLoggedIn?.();
     } finally {
@@ -198,57 +306,42 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     setFeedback(null);
   };
 
-  const handleSeedCloud = async () => {
-    if (!cloudConnected) return;
-    setLoading(true);
-    setFeedback(null);
-    try {
-      const count = await seedDemoDataToD1();
-      await refreshClients();
-      setFeedback({
-        type: 'ok',
-        text: `Se sincronizaron ${count} registros de ejemplo en Cloudflare D1.`,
-      });
-    } catch (error) {
-      setFeedback({
-        type: 'err',
-        text: error instanceof Error ? error.message.slice(0, 160) : 'Error al sincronizar con D1.',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCreateClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const dni = cleanDni(newDni);
-    if (dni.length < 6 || !newName.trim()) {
+  const createClientRecord = async (input: {
+    dni: string;
+    fullName: string;
+    planName: string;
+    monthlyFee: number;
+    dueDate: string;
+    phone: string;
+  }): Promise<boolean> => {
+    const dni = cleanDni(input.dni);
+    if (dni.length < 6 || !input.fullName.trim()) {
       setFeedback({ type: 'err', text: 'Completá un DNI válido y el nombre del alumno.' });
-      return;
+      return false;
     }
 
     setLoading(true);
     setFeedback(null);
     try {
-      const dueDay = parseInt(newDueDate.split('-')[2] || '10', 10) || 10;
+      const dueDay = parseInt(input.dueDate.split('-')[2] || '10', 10) || 10;
       const client: ClientProfile = {
         dni,
-        fullName: newName.trim(),
-        planName: newPlan.trim() || 'Planificación 1 · Fuerza Base',
+        fullName: input.fullName.trim(),
+        planName: input.planName.trim() || 'Planificación 1 · Fuerza Base',
         planNumber: 1,
         cycleLabel: 'Diciembre 2026',
         objective: 'Fuerza general y control motor',
         coachName: activeCoach?.fullName || 'REACTIVE',
         active: true,
-        monthlyFee: Math.max(0, Number(newFee) || 0),
+        monthlyFee: Math.max(0, Number(input.monthlyFee) || 0),
         currency: 'ARS',
         dueDay,
-        nextDueDate: newDueDate,
+        nextDueDate: input.dueDate,
         paymentStatus: 'al_dia',
         updatedAt: new Date().toISOString(),
       };
 
-      if (newPhone.trim()) saveClientPhone(dni, newPhone.trim());
+      if (input.phone.trim()) saveClientPhone(dni, input.phone.trim());
 
       const baseRoutines: RoutineDay[] = cloneRoutineDaysFresh(
         SEED_ROUTINES['40123456'] || [],
@@ -256,27 +349,43 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         `PLANIFICACIÓN 1 - ${client.fullName.toUpperCase()}`,
       );
 
-      await upsertClient(client, { phone: newPhone });
+      await upsertClient(client, { phone: input.phone });
       await saveClientRoutineDaysToD1(dni, baseRoutines, client, true);
       await clearClientWeightLogs(dni);
 
-      setNewDni('');
-      setNewName('');
-      setNewPhone('');
-      setShowCreate(false);
       await refreshClients();
       onClientDataChanged?.(dni);
       setFeedback({
         type: 'ok',
         text: `Alumno ${client.fullName} (DNI ${dni}) guardado en D1 con su rutina base.`,
       });
+      return true;
     } catch (error) {
       setFeedback({
         type: 'err',
         text: error instanceof Error ? error.message.slice(0, 140) : 'Error al crear alumno.',
       });
+      return false;
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await createClientRecord({
+      dni: newDni,
+      fullName: newName,
+      planName: newPlan,
+      monthlyFee: Math.max(0, Number(newFee) || 0),
+      dueDate: newDueDate,
+      phone: newPhone,
+    });
+    if (ok) {
+      setNewDni('');
+      setNewName('');
+      setNewPhone('');
+      setShowCreate(false);
     }
   };
 
@@ -621,103 +730,73 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header Toolbar */}
-      <section className="bg-white border border-neutral-200 p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Header Toolbar & Practical Top Navigation */}
+      <section className="bg-white border border-neutral-200 rounded-md overflow-hidden shadow-xs">
+        <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-sheet italic text-2xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
-                Panel de Coaches
-              </h2>
-              <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 bg-[#0A0A0C] text-white">
-                {activeCoach.role === 'superadmin' ? 'Superadmin' : 'Coach'}
-              </span>
-            </div>
+            <h2 className="font-sheet italic text-2xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
+              Panel de Coaches
+            </h2>
             <p className="text-xs text-neutral-500 mt-1">
-              {activeCoach.fullName} · @{activeCoach.username}
+              {activeCoach.fullName} · @{activeCoach.username} ·{' '}
+              {activeCoach.role === 'superadmin' ? 'Superadmin' : 'Coach'}
             </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {cloudConnected && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleSeedCloud}
-                className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-[#111315] hover:border-[#111315] whitespace-nowrap"
-              >
-                <CloudUpload className="w-3.5 h-3.5" />
-                Subir ejemplos a D1
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleLogoutCoach}
-              className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-200 text-xs font-medium text-neutral-600 hover:text-[#111315] hover:border-neutral-400 whitespace-nowrap"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Salir
-            </button>
-          </div>
-        </div>
-
-        {/* Section Tabs */}
-        <div className="pt-3 border-t border-neutral-200 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSubTab('caja')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
-                subTab === 'caja'
-                  ? 'bg-[#0A0A0C] text-white border-[#0A0A0C]'
-                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#0A0A0C]'
-              }`}
-            >
-              <Table2 className="w-3.5 h-3.5" />
-              Caja y Cuotas
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('evaluaciones')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
-                subTab === 'evaluaciones'
-                  ? 'bg-[#0A0A0C] text-white border-[#0A0A0C]'
-                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#0A0A0C]'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-              Evaluaciones
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTab('coaches')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
-                subTab === 'coaches'
-                  ? 'bg-[#0A0A0C] text-white border-[#0A0A0C]'
-                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#0A0A0C]'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              {activeCoach.role === 'superadmin' ? 'Coaches y clave' : 'Mi clave'}
-            </button>
           </div>
 
           <button
             type="button"
-            onClick={() => setSubTab('planificar')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-              subTab === 'planificar'
-                ? 'bg-[#004ad1] text-white ring-2 ring-[#005cf8]/30'
-                : 'bg-[#005cf8] text-white hover:bg-[#004ad1]'
-            }`}
+            onClick={handleLogoutCoach}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-200 rounded-md text-xs font-medium text-neutral-600 hover:text-[#111315] hover:border-neutral-400 whitespace-nowrap shrink-0 transition-colors"
           >
-            <ClipboardPenLine className="w-3.5 h-3.5" />
-            Planificar rutinas
+            <LogOut className="w-3.5 h-3.5" />
+            Salir
           </button>
         </div>
+
+        {/* Clean Single-Row Section Tabs matching reference executive navigation */}
+        <nav
+          aria-label="Secciones del panel de coaches"
+          className="px-5 border-t border-neutral-200 flex items-center gap-1 sm:gap-2 overflow-x-auto bg-[#FAFAFA]"
+        >
+          {(
+            [
+              { id: 'resumen', label: 'Resumen', icon: LayoutDashboard },
+              { id: 'pagos', label: 'Pagos', icon: CreditCard },
+              { id: 'alumnos', label: 'Alumnos', icon: Users },
+              { id: 'rutinas', label: 'Rutinas', icon: ClipboardPenLine },
+              { id: 'catalogo', label: 'Catálogo de ejercicios', icon: BookOpen },
+              { id: 'evaluaciones', label: 'Evaluaciones', icon: Activity },
+              {
+                id: 'coaches',
+                label: activeCoach.role === 'superadmin' ? 'Coach y claves' : 'Mi clave',
+                icon: KeyRound,
+              },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = subTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSubTab(item.id);
+                  if (item.id === 'alumnos') {
+                    setDirectoryFilter('all');
+                  }
+                }}
+                className={`relative inline-flex items-center gap-1.5 px-3 py-3 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  active
+                    ? 'border-[#005cf8] text-[#111315] font-semibold'
+                    : 'border-transparent text-neutral-500 hover:text-[#111315]'
+                }`}
+              >
+                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#005cf8]' : ''}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </section>
 
       {feedback && (
@@ -732,8 +811,28 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         </div>
       )}
 
-      {/* ---------------- TAB: CAJA Y CUOTAS (Excel-style) ---------------- */}
-      {subTab === 'caja' && (
+      {/* ---------------- TAB: RESUMEN GENERAL ---------------- */}
+      {subTab === 'resumen' && (
+        <CoachOverviewDashboard
+          clients={clients}
+          currentMonthLabel={OVERVIEW_MONTHS[0].label}
+          currentLedger={currentLedger}
+          monthlySeries={monthlySeries}
+          onNavigateTab={(targetTab, options) => {
+            if (options?.clientFilter) {
+              setDirectoryFilter(options.clientFilter);
+            }
+            if (options?.clientDni) {
+              setPlannerClientDni(options.clientDni);
+            }
+            setSubTab(targetTab);
+          }}
+          onOpenClientByDni={onOpenClientByDni}
+        />
+      )}
+
+      {/* ---------------- TAB: PAGOS (Registro de pagos) ---------------- */}
+      {subTab === 'pagos' && (
         <div className="space-y-4">
           {showCreate && (
             <form
@@ -816,8 +915,24 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         </div>
       )}
 
-      {/* ---------------- TAB: PLANIFICAR RUTINAS (includes Plantillas BASE & Catálogo) ---------------- */}
-      {subTab === 'planificar' && (
+      {/* ---------------- TAB: ALUMNOS (Todos los alumnos) ---------------- */}
+      {subTab === 'alumnos' && (
+        <CoachClientsDirectory
+          clients={clients}
+          initialFilter={directoryFilter}
+          loading={loading}
+          onCreateClient={createClientRecord}
+          onUpdateClientBasics={handleUpdateClientBasics}
+          onOpenClientByDni={onOpenClientByDni}
+          onPlanClientRoutine={(dni) => {
+            setPlannerClientDni(dni);
+            setSubTab('rutinas');
+          }}
+        />
+      )}
+
+      {/* ---------------- TAB: RUTINAS (Planificador + Plantillas BASE) ---------------- */}
+      {subTab === 'rutinas' && (
         <RoutineBuilder
           clients={clients}
           catalog={catalog}
@@ -833,10 +948,23 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             setFeedback({ type: 'ok', text: msg });
           }}
           onPreviewClient={onOpenClientByDni}
+          initialClientDni={plannerClientDni}
+          hideCatalogTab
         />
       )}
 
-      {/* ---------------- TAB: EVALUACIONES (Salto CMJ, RM, gráficos) ---------------- */}
+      {/* ---------------- TAB: CATÁLOGO DE EJERCICIOS ---------------- */}
+      {subTab === 'catalogo' && (
+        <ExerciseCatalog
+          catalog={catalog}
+          onChangeCatalog={(next) => {
+            setCatalog(next);
+            saveExerciseCatalog(next);
+          }}
+        />
+      )}
+
+      {/* ---------------- TAB: EVALUACIONES ---------------- */}
       {subTab === 'evaluaciones' && (
         <EvaluationsManager
           clients={clients}

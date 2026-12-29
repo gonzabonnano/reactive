@@ -120,7 +120,7 @@
 
   .print-page-frame {
     width: 194mm !important;
-    height: 277mm !important;
+    height: 275mm !important;
     overflow: hidden !important;
     box-sizing: border-box !important;
     display: flex !important;

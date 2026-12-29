@@ -1,10 +1,10 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 // A4 portrait (210 x 297 mm) with 8mm @page margins -> 194 x 281 mm printable area.
-// We target 194 x 277 mm (~733 x 1046 px at 96 dpi) leaving a 4mm safety buffer
+// We target 194 x 275 mm (~733 x 1038 px at 96 dpi) leaving a 6mm safety buffer
 // so browsers never spill a trailing line onto an extra blank page.
 export const A4_CONTENT_WIDTH_PX = 733;
-export const A4_CONTENT_HEIGHT_PX = 1046;
+export const A4_CONTENT_HEIGHT_PX = 1038;
 
 interface PrintFitPageProps {
   children: React.ReactNode;

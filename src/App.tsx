@@ -5,9 +5,8 @@ import {
   CreditCard,
   Flame,
   Home,
-  LogOut,
+  Settings,
   ShieldCheck,
-  TrendingUp,
 } from 'lucide-react';
 import { AvatarCropModal } from './components/AvatarCropModal';
 import { BodyCompositionView } from './components/BodyCompositionView';
@@ -22,6 +21,7 @@ import { PaymentsView } from './components/PaymentsView';
 import { ProgressView } from './components/ProgressView';
 import { RoutineSheet } from './components/RoutineSheet';
 import { StudentHomeView } from './components/StudentHomeView';
+import { StudentSettingsMenu } from './components/StudentSettingsMenu';
 import {
   clearSessionCoach,
   fetchClientAvatarFromD1,
@@ -206,6 +206,7 @@ function AppContent() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
 
   useEffect(() => {
     saveNavState({
@@ -244,6 +245,7 @@ function AppContent() {
     setAvatarUrl(null);
     setShowAvatarModal(false);
     setShowPdfPreview(false);
+    setShowSettingsMenu(false);
     setLoginError(null);
   };
 
@@ -771,57 +773,125 @@ function AppContent() {
 
       </main>
 
-      {/* Black Bottom Navigation Bar with distinct top separator border */}
+      {/* Solid Black Bottom Navigation Bar with centered REACTIVE isotipo & Settings gear */}
       <nav
         aria-label="Navegación del socio"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 bg-[#0A0A0C]/95 backdrop-blur-md border-t border-white/25 pb-safe shadow-[0_-1px_0_rgba(255,255,255,0.12),0_-10px_28px_rgba(0,0,0,0.45)]"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-white/20 pb-safe shadow-[0_-1px_0_rgba(255,255,255,0.12),0_-10px_28px_rgba(0,0,0,0.5)]"
       >
         <div
           aria-hidden="true"
           className="h-[1px] w-full bg-gradient-to-r from-[#005cf8]/75 via-white/35 to-[#C2184C]/65"
         />
-        <div className="max-w-2xl mx-auto grid grid-cols-5 h-14">
-          {(
-            [
-              { id: 'inicio', label: 'Inicio', icon: Home },
-              { id: 'rutina', label: 'Rutina', icon: KettlebellIcon },
-              { id: 'pagos', label: 'Pagos', icon: CreditCard },
-              { id: 'progreso', label: 'Progreso', icon: TrendingUp },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
-                  active ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
-                  />
-                )}
-                <Icon className={`w-4 h-4 ${active ? 'text-[#6EA8FF]' : ''}`} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-
+        <div className="max-w-2xl mx-auto grid grid-cols-5 h-14 items-center">
+          {/* Slot 1: Inicio */}
           <button
             type="button"
-            onClick={handleLogout}
-            className="flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-semibold text-red-400 hover:text-red-300 hover:bg-red-500/15 whitespace-nowrap transition-colors"
+            onClick={() => setActiveTab('inicio')}
+            className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+              activeTab === 'inicio' ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
           >
-            <LogOut className="w-4 h-4" />
-            <span>{previewingAsCoach ? 'Salir' : 'Cerrar sesión'}</span>
+            {activeTab === 'inicio' && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
+              />
+            )}
+            <Home className={`w-4 h-4 ${activeTab === 'inicio' ? 'text-[#6EA8FF]' : ''}`} />
+            <span>Inicio</span>
+          </button>
+
+          {/* Slot 2: Rutina */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('rutina')}
+            className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+              activeTab === 'rutina' ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            {activeTab === 'rutina' && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
+              />
+            )}
+            <KettlebellIcon className={`w-4 h-4 ${activeTab === 'rutina' ? 'text-[#6EA8FF]' : ''}`} />
+            <span>Rutina</span>
+          </button>
+
+          {/* Slot 3 (Center): REACTIVE Isotipo */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('inicio')}
+            aria-label="REACTIVE Inicio"
+            className="h-full flex items-center justify-center hover:opacity-90 active:scale-95 transition-all"
+          >
+            <img
+              src="/assets/brand/reactive_isotipo_white.png"
+              alt="REACTIVE"
+              className="h-6 w-auto object-contain"
+            />
+          </button>
+
+          {/* Slot 4: Pagos */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('pagos')}
+            className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+              activeTab === 'pagos' ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            {activeTab === 'pagos' && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
+              />
+            )}
+            <CreditCard className={`w-4 h-4 ${activeTab === 'pagos' ? 'text-[#6EA8FF]' : ''}`} />
+            <span>Pagos</span>
+          </button>
+
+          {/* Slot 5: Ruedita de configuración */}
+          <button
+            type="button"
+            onClick={() => setShowSettingsMenu(true)}
+            aria-label="Configuración y accesos rápidos"
+            aria-expanded={showSettingsMenu}
+            className={`relative h-full flex flex-col items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+              showSettingsMenu ? 'text-white font-semibold' : 'text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            {showSettingsMenu && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-0.5 bg-[#005cf8] rounded-full"
+              />
+            )}
+            <Settings className={`w-4 h-4 ${showSettingsMenu ? 'text-[#6EA8FF]' : ''}`} />
+            <span>Ajustes</span>
           </button>
         </div>
       </nav>
+
+      {/* Settings, Profile Completion & Quick-Access Drawer */}
+      {showSettingsMenu && (
+        <StudentSettingsMenu
+          client={client}
+          avatarUrl={avatarUrl}
+          activeTab={activeTab}
+          previewingAsCoach={previewingAsCoach}
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onSelectWarmup={() => {
+            setActiveDayCode('CARATULA');
+            setActiveTab('rutina');
+          }}
+          onTriggerPrint={handleTriggerPrint}
+          onEditAvatar={() => setShowAvatarModal(true)}
+          onProfileUpdated={(updated) => setClient(updated)}
+          onLogout={handleLogout}
+          onClose={() => setShowSettingsMenu(false)}
+        />
+      )}
 
       {/* Exercise Technique & Progress Slide-Over Drawer */}
       {selectedExercise && (

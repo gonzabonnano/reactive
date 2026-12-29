@@ -149,57 +149,61 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
 
   return (
     <article className={`bg-white print-sheet ${isPrintClone ? 'p-0 border-0 shadow-none' : 'border border-neutral-300 shadow-sm p-5 sm:p-8 lg:p-10'}`}>
-      {/* Document top line matching Google Docs / PDF header with official brand logo */}
-      <div className={`flex items-center justify-between gap-4 border-b border-neutral-200 ${isPrintClone ? 'pb-2 mb-3' : 'flex-wrap pb-4 mb-5'}`}>
-        <div>
-          <p className="text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">
-            {day.planLabel || `PLANIFICACIÓN ${client.planNumber} - ${client.fullName.toUpperCase()}`}
-          </p>
-          <p className="text-xs text-neutral-600 mt-0.5">
-            {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
-          </p>
+      {/* Document top line on interactive sheet only (omitted in PDF to maximize routine space per page) */}
+      {!isPrintClone && (
+        <div className="flex items-center justify-between gap-4 border-b border-neutral-200 flex-wrap pb-4 mb-5">
+          <div>
+            <p className="text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">
+              {day.planLabel || `PLANIFICACIÓN ${client.planNumber} - ${client.fullName.toUpperCase()}`}
+            </p>
+            <p className="text-xs text-neutral-600 mt-0.5">
+              {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <img
+              src="/assets/brand/reactive_isotipo_dark.png"
+              alt=""
+              className="h-5 w-auto object-contain"
+            />
+            <img
+              src="/assets/brand/reactive_logo_dark.png"
+              alt="REACTIVE Club de Entrenamiento"
+              className="h-4 sm:h-5 w-auto object-contain"
+            />
+          </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <img
-            src="/assets/brand/reactive_isotipo_dark.png"
-            alt=""
-            className="h-5 w-auto object-contain"
-          />
-          <img
-            src="/assets/brand/reactive_logo_dark.png"
-            alt="REACTIVE Club de Entrenamiento"
-            className="h-4 sm:h-5 w-auto object-contain"
-          />
-        </div>
-      </div>
+      )}
 
       {/* Signature Day Badge: DÍA "C" */}
       <div className={`flex items-end justify-between gap-4 ${isPrintClone ? 'mb-1' : 'mb-2'}`}>
-        <div className={`inline-flex items-center bg-[#111315] -skew-x-6 ${isPrintClone ? 'px-4 py-1' : 'px-5 py-1.5'}`}>
-          <span className={`font-sheet italic font-extrabold uppercase tracking-wider text-white skew-x-6 ${isPrintClone ? 'text-2xl' : 'text-2xl sm:text-3xl'}`}>
+        <div className={`inline-flex items-center bg-[#111315] -skew-x-6 ${isPrintClone ? 'px-3.5 py-0.5' : 'px-5 py-1.5'}`}>
+          <span className={`font-sheet italic font-extrabold uppercase tracking-wider text-white skew-x-6 ${isPrintClone ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
             {day.title}
           </span>
         </div>
-        <p className={`text-xs text-neutral-500 text-right max-w-xs ${isPrintClone ? 'block' : 'hidden sm:block'}`}>
-          {day.focus}
-        </p>
+        {!isPrintClone && (
+          <p className="text-xs text-neutral-500 text-right max-w-xs hidden sm:block">
+            {day.focus}
+          </p>
+        )}
       </div>
 
       {/* Training Blocks matching B1 (Crimson), B2 (Sage Green), B3 (Cobalt Blue) */}
-      <div className={isPrintClone ? 'space-y-4 mt-2' : 'space-y-8 mt-4'}>
+      <div className={isPrintClone ? 'space-y-3 mt-1' : 'space-y-8 mt-4'}>
         {day.blocks.map((block) => (
           <section key={block.id} className="print-avoid-break">
             {/* Big Colored Block Header right-aligned with vertical connector tick */}
             <div className="flex justify-end pr-1.5 mb-0.5">
               <div className="flex flex-col items-center">
                 <span
-                  className={`font-sheet italic font-extrabold leading-none tracking-tight ${isPrintClone ? 'text-2xl' : 'text-3xl sm:text-4xl'}`}
+                  className={`font-sheet italic font-extrabold leading-none tracking-tight ${isPrintClone ? 'text-xl' : 'text-3xl sm:text-4xl'}`}
                   style={{ color: block.colorHex }}
                 >
                   {block.label}
                 </span>
                 <span
-                  className={`w-[2px] mt-0.5 ${isPrintClone ? 'h-1.5' : 'h-2.5'}`}
+                  className={`w-[2px] mt-0.5 ${isPrintClone ? 'h-1' : 'h-2.5'}`}
                   style={{ backgroundColor: block.colorHex }}
                 />
               </div>
@@ -413,15 +417,25 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
         ))}
       </div>
 
-      {/* Sheet footer */}
-      <footer className={`border-t border-neutral-200 flex items-center justify-between gap-2 text-neutral-500 ${isPrintClone ? 'mt-4 pt-2 text-[10px]' : 'flex-wrap mt-8 pt-4 text-[11px]'}`}>
-        <span>
-          Reactive Training Club · {client.objective}
-        </span>
-        <span className="font-mono tabular-nums">
-          Próximo vencimiento: {formatDateEs(client.nextDueDate)}
-        </span>
-      </footer>
+      {/* Sheet footer: in PDF show only compact REACTIVE logo at bottom-right */}
+      {isPrintClone ? (
+        <footer className="mt-2.5 flex justify-end">
+          <img
+            src="/assets/brand/reactive_logo_dark.png"
+            alt="REACTIVE"
+            className="h-3.5 w-auto object-contain opacity-85"
+          />
+        </footer>
+      ) : (
+        <footer className="border-t border-neutral-200 flex items-center justify-between gap-2 text-neutral-500 flex-wrap mt-8 pt-4 text-[11px]">
+          <span>
+            Reactive Training Club · {client.objective}
+          </span>
+          <span className="font-mono tabular-nums">
+            Próximo vencimiento: {formatDateEs(client.nextDueDate)}
+          </span>
+        </footer>
+      )}
     </article>
   );
 };

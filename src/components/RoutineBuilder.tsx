@@ -58,6 +58,8 @@ interface RoutineBuilderProps {
   onSaveRoutineDays: (dni: string, days: RoutineDay[], resetWeights?: boolean) => Promise<void>;
   onAssignedFromTemplates: (dni: string, message: string) => void;
   onPreviewClient: (dni: string) => void;
+  initialClientDni?: string;
+  hideCatalogTab?: boolean;
 }
 
 const DEFAULT_WEEKS: WeekPrescription[] = [
@@ -149,12 +151,31 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   onSaveRoutineDays,
   onAssignedFromTemplates,
   onPreviewClient,
+  initialClientDni,
+  hideCatalogTab = false,
 }) => {
-  const [plannerTab, setPlannerTab] = useState<PlannerTab>(() => loadSavedPlannerTab());
+  const [plannerTab, setPlannerTab] = useState<PlannerTab>(() => {
+    const saved = loadSavedPlannerTab();
+    if (hideCatalogTab && saved === 'catalogo') return 'alumno';
+    return saved;
+  });
   const [selectedDni, setSelectedDni] = useState<string>(
-    () => loadSavedPlannerClient() || clients[0]?.dni || '',
+    () => initialClientDni || loadSavedPlannerClient() || clients[0]?.dni || '',
   );
   const [history, setHistory] = useState<SavedPlanRecord[]>([]);
+
+  useEffect(() => {
+    if (initialClientDni) {
+      setSelectedDni(initialClientDni);
+      setPlannerTab('alumno');
+    }
+  }, [initialClientDni]);
+
+  useEffect(() => {
+    if (hideCatalogTab && plannerTab === 'catalogo') {
+      setPlannerTab('alumno');
+    }
+  }, [hideCatalogTab, plannerTab]);
 
   useEffect(() => {
     try {
@@ -737,18 +758,20 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
         <FolderOpen className="w-3.5 h-3.5" />
         Plantillas BASE ({folders.length})
       </button>
-      <button
-        type="button"
-        onClick={() => setPlannerTab('catalogo')}
-        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
-          plannerTab === 'catalogo'
-            ? 'bg-[#0A0A0C] text-white border-[#0A0A0C]'
-            : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#0A0A0C]'
-        }`}
-      >
-        <BookOpen className="w-3.5 h-3.5" />
-        Catálogo de ejercicios ({catalog.length})
-      </button>
+      {!hideCatalogTab && (
+        <button
+          type="button"
+          onClick={() => setPlannerTab('catalogo')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border transition-colors whitespace-nowrap ${
+            plannerTab === 'catalogo'
+              ? 'bg-[#0A0A0C] text-white border-[#0A0A0C]'
+              : 'bg-white text-neutral-700 border-neutral-300 hover:border-[#0A0A0C]'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          Catálogo de ejercicios ({catalog.length})
+        </button>
+      )}
     </div>
   );
 
