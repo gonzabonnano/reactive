@@ -522,6 +522,12 @@ function AppContent() {
       <LandingPage
         onGoToStudentPlan={goToStudentPortal}
         onGoToCoach={goToCoach}
+        onSubmitDni={(dni) => {
+          void handleLookupDni(dni);
+        }}
+        dniLoading={loginLoading}
+        dniError={loginError}
+        onClearDniError={() => setLoginError(null)}
       />
     );
   }

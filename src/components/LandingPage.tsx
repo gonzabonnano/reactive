@@ -1,25 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
   ClipboardCheck,
-  ClipboardList,
   Download,
+  Loader2,
   Mail,
   MapPin,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { cleanDni } from '../lib/utils';
 import { PlatformMockupSection } from './PlatformMockupSection';
 import { PWAInstallModal } from './PWAInstallModal';
 
 interface LandingPageProps {
   onGoToStudentPlan: () => void;
   onGoToCoach: () => void;
+  onSubmitDni: (dni: string) => void;
+  dniLoading?: boolean;
+  dniError?: string | null;
+  onClearDniError?: () => void;
 }
+
+const WHATSAPP_URL =
+  'https://wa.me/5492235056461?text=Hola%20REACTIVE!%20Quiero%20consultar%20por%20los%20entrenamientos.';
 
 const STUDIO_IMAGES = {
   hero: '/src/assets/images/hero_reactive_studio_1798297617805.jpg',
@@ -31,12 +39,17 @@ const STUDIO_IMAGES = {
 export const LandingPage: React.FC<LandingPageProps> = ({
   onGoToStudentPlan,
   onGoToCoach,
+  onSubmitDni,
+  dniLoading = false,
+  dniError = null,
+  onClearDniError,
 }) => {
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactInterest, setContactInterest] = useState('Entrenamiento semipersonalizado');
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [isotipoMenuOpen, setIsotipoMenuOpen] = useState(false);
+  const [quickDni, setQuickDni] = useState('');
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -48,6 +61,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (result === 'unavailable') {
       setShowInstallModal(true);
     }
+  };
+
+  const handleQuickDniSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = cleanDni(quickDni);
+    if (cleaned.length < 6 || dniLoading) return;
+    onSubmitDni(cleaned);
   };
 
   useEffect(() => {
@@ -130,100 +150,172 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="relative flex items-center shrink-0" ref={menuRef}>
             <button
               type="button"
-              onClick={() => setIsotipoMenuOpen((v) => !v)}
-              aria-label="Menú de opciones"
+              onClick={() => {
+                setIsotipoMenuOpen((v) => {
+                  const next = !v;
+                  if (next) onClearDniError?.();
+                  return next;
+                });
+              }}
+              aria-label="Menú de acceso rápido"
               aria-expanded={isotipoMenuOpen}
-              className="flex items-center justify-center p-1.5 bg-transparent border-0 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] transition-opacity shrink-0"
+              className={`flex items-center justify-center w-10 h-10 rounded-full border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005cf8] shrink-0 ${
+                isotipoMenuOpen
+                  ? 'bg-white/15 border-white/25 scale-95'
+                  : 'bg-transparent border-transparent hover:bg-white/10'
+              }`}
             >
               <img
                 src="/assets/brand/reactive_isotipo_white.png"
                 alt="REACTIVE"
-                className="h-6 w-auto object-contain"
+                className="h-5 w-auto object-contain"
               />
             </button>
 
             {isotipoMenuOpen && (
               <div
-                role="menu"
-                className="absolute right-0 top-12 z-50 w-60 bg-[#0A0A0C] text-white border border-white/15 shadow-2xl py-1.5"
+                role="dialog"
+                aria-label="Acceso rápido REACTIVE"
+                className="fixed sm:absolute right-4 sm:right-0 top-[76px] sm:top-13 z-50 w-[min(320px,calc(100vw-2rem))] rounded-2xl bg-[#0E1014]/95 backdrop-blur-xl text-white border border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden font-sans"
               >
-                <div className="px-3.5 py-2 border-b border-white/10">
-                  <p className="text-[10px] font-sans font-semibold uppercase tracking-wider text-[#6EA8FF]">
-                    REACTIVE Club
-                  </p>
-                  <p className="text-xs font-semibold truncate mt-0.5">
-                    Accesos rápidos
-                  </p>
-                </div>
+                <div
+                  aria-hidden="true"
+                  className="h-[2px] w-full bg-gradient-to-r from-[#005cf8] via-white/30 to-[#C2184C]"
+                />
 
-                <div className="py-1 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsotipoMenuOpen(false);
-                      onGoToStudentPlan();
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-white font-semibold bg-[#005cf8]/20 hover:bg-[#005cf8] transition-colors"
-                  >
-                    <ClipboardList className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Ir a mi plan de entrenamiento
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsotipoMenuOpen(false);
-                      onGoToCoach();
-                    }}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                    Panel de Coaches
-                  </button>
-                  {!isInstalled && (
+                <div className="p-4 space-y-4">
+                  {/* Top row */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src="/assets/brand/reactive_isotipo_white.png"
+                        alt=""
+                        className="h-4 w-auto object-contain opacity-90 shrink-0"
+                      />
+                      <p className="text-sm font-semibold text-white truncate">
+                        Acceso rápido
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => void handleDownloadApp()}
-                      className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-200 hover:bg-white/10 hover:text-white"
+                      onClick={() => setIsotipoMenuOpen(false)}
+                      aria-label="Cerrar menú"
+                      className="w-8 h-8 -mr-1.5 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#6EA8FF]" />
-                      Descargar como app
+                      <X className="w-4 h-4" />
                     </button>
-                  )}
+                  </div>
 
-                  <div className="my-1 border-t border-white/10" />
+                  {/* Quick DNI login */}
+                  <form
+                    onSubmit={handleQuickDniSubmit}
+                    className="rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-2.5"
+                  >
+                    <label
+                      htmlFor="quick-dni-input"
+                      className="block text-xs font-medium text-neutral-300"
+                    >
+                      Ingresar con DNI
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="quick-dni-input"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="Ej: 40123456"
+                        value={quickDni}
+                        onChange={(e) => {
+                          setQuickDni(cleanDni(e.target.value));
+                          if (dniError) onClearDniError?.();
+                        }}
+                        className="min-w-0 flex-1 h-10 px-3 rounded-lg bg-[#0A0A0C] border border-white/15 focus:border-[#005cf8] focus:ring-2 focus:ring-[#005cf8]/25 focus:outline-none text-sm tabular-nums text-white placeholder:text-neutral-500 transition-colors"
+                      />
+                      <button
+                        type="submit"
+                        disabled={dniLoading || cleanDni(quickDni).length < 6}
+                        className="h-10 px-3.5 rounded-lg bg-[#005cf8] hover:bg-[#004ad1] disabled:bg-white/10 disabled:text-neutral-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shrink-0"
+                      >
+                        {dniLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <>
+                            Entrar
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {dniError && (
+                      <p className="text-[11px] font-medium text-[#F87171] leading-snug" role="alert">
+                        {dniError}
+                      </p>
+                    )}
+                  </form>
 
-                  <a
-                    href="#proceso"
-                    onClick={() => setIsotipoMenuOpen(false)}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Nuestro proceso
-                  </a>
-                  <a
-                    href="#servicios"
-                    onClick={() => setIsotipoMenuOpen(false)}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    Nuestros servicios
-                  </a>
-                  <a
-                    href="#plataforma"
-                    onClick={() => setIsotipoMenuOpen(false)}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    La plataforma
-                  </a>
-                  <a
-                    href="#consulta"
-                    onClick={() => setIsotipoMenuOpen(false)}
-                    className="w-full px-3.5 py-2 text-left flex items-center gap-2.5 text-neutral-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    Contacto
-                  </a>
+                  {/* Actions */}
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsotipoMenuOpen(false);
+                        onGoToCoach();
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left hover:bg-white/[0.07] transition-colors group"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-[#005cf8]/15 text-[#6EA8FF] flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-4 h-4" />
+                        </span>
+                        <span className="text-sm font-medium text-neutral-100 group-hover:text-white truncate">
+                          Panel de Coaches
+                        </span>
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-neutral-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </button>
+
+                    <a
+                      href={WHATSAPP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setIsotipoMenuOpen(false)}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left hover:bg-white/[0.07] transition-colors group"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-[#25D366]/15 text-[#25D366] flex items-center justify-center shrink-0">
+                          <svg
+                            viewBox="0 0 32 32"
+                            className="w-4 h-4 fill-current"
+                            aria-hidden="true"
+                          >
+                            <path d="M16.002 3C9.373 3 4 8.373 4 15.002c0 2.118.553 4.184 1.604 6.004L4 29l8.203-1.564a11.96 11.96 0 0 0 3.799.616C22.627 28.052 28 22.679 28 16.05 28 9.421 22.627 3 16.002 3zm0 22.878a9.89 9.89 0 0 1-3.35-.582l-.24-.086-4.869.928.943-4.745-.156-.248A9.856 9.856 0 0 1 6.13 15.002c0-5.442 4.43-9.872 9.872-9.872 5.441 0 9.87 4.43 9.87 9.872 0 5.441-4.429 10.876-9.87 10.876zm5.417-7.38c-.297-.149-1.758-.868-2.03-.967-.273-.099-.471-.149-.67.149-.198.297-.767.967-.94 1.165-.174.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.884-.788-1.48-1.761-1.653-2.059-.174-.297-.018-.458.13-.606.134-.133.298-.347.446-.521.149-.173.198-.297.298-.495.099-.198.05-.372-.025-.521-.074-.148-.669-1.612-.917-2.207-.242-.579-.487-.5-.67-.51l-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.174-1.413-.075-.124-.273-.198-.57-.347z" />
+                          </svg>
+                        </span>
+                        <span className="text-sm font-medium text-neutral-100 group-hover:text-white truncate">
+                          Contacto por WhatsApp
+                        </span>
+                      </span>
+                      <ArrowUpRight className="w-4 h-4 text-neutral-500 group-hover:text-[#25D366] transition-colors shrink-0" />
+                    </a>
+
+                    {!isInstalled && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadApp()}
+                        className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left hover:bg-white/[0.07] transition-colors group"
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          <span className="w-8 h-8 rounded-lg bg-white/10 text-neutral-200 flex items-center justify-center shrink-0">
+                            <Download className="w-4 h-4" />
+                          </span>
+                          <span className="text-sm font-medium text-neutral-100 group-hover:text-white truncate">
+                            Descargar como app
+                          </span>
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-neutral-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
