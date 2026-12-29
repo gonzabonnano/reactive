@@ -529,7 +529,7 @@ function AppContent() {
   // Coach standalone screen (mutually exclusive from any student session)
   if (viewMode === 'coach') {
     return (
-      <div className="min-h-screen bg-[#F6F7F8]">
+      <div className="min-h-screen bg-[#F6F7F8] print:min-h-0 print:bg-white">
         <header className="no-print bg-[#0A0A0C] border-b border-white/10 px-6 py-3.5">
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
             <button
@@ -558,7 +558,7 @@ function AppContent() {
             </div>
           </div>
         </header>
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 print:max-w-none print:m-0 print:p-0">
           <CoachPanel
             onOpenClientByDni={(dni) => handleLookupDni(dni, false, false, false, true)}
             onCoachLoggedIn={() => clearStudentSession()}

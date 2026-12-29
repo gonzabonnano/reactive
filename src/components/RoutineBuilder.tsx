@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Play,
   Plus,
+  Printer,
   Save,
   Search,
   Trash2,
@@ -44,6 +45,7 @@ import {
 } from '../types';
 import { CatalogPickerModal } from './CatalogPickerModal';
 import { ExerciseCatalog } from './ExerciseCatalog';
+import { PlanPdfPrintModal } from './RoutineSheet';
 import { TemplatesManager } from './TemplatesManager';
 import { VideoPreviewModal } from './VideoPreviewModal';
 
@@ -216,6 +218,13 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   } | null>(null);
   const [assignModalPlan, setAssignModalPlan] = useState<SavedPlanRecord | null>(null);
   const [assignTargetDni, setAssignTargetDni] = useState('');
+  const [printingPlan, setPrintingPlan] = useState<{
+    client: ClientProfile;
+    title: string;
+    days: RoutineDay[];
+    cover: PlanCoverSheet;
+    initialScope?: string;
+  } | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -733,7 +742,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   };
 
   const plannerTabsBar = (
-    <div className="bg-white border border-neutral-200 p-2.5 flex flex-wrap items-center gap-2">
+    <div className="no-print bg-white border border-neutral-200 p-2.5 flex flex-wrap items-center gap-2">
       <button
         type="button"
         onClick={() => setPlannerTab('alumno')}
@@ -817,11 +826,11 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 print:space-y-0">
       {plannerTabsBar}
 
       {/* Step 1: Select student bar */}
-      <section className="bg-white border border-neutral-200 p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <section className="no-print bg-white border border-neutral-200 p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="flex-1 max-w-md">
           <label
             htmlFor="planner-client-select"
@@ -875,7 +884,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       </section>
 
       {feedback && (
-        <div className="px-4 py-3 bg-[#F0FDF4] border border-[#BBF7D0] text-xs font-medium text-[#15803D] flex flex-wrap items-center justify-between gap-2">
+        <div className="no-print px-4 py-3 bg-[#F0FDF4] border border-[#BBF7D0] text-xs font-medium text-[#15803D] flex flex-wrap items-center justify-between gap-2">
           <span>{feedback}</span>
           {selectedClient && (
             <button
@@ -891,7 +900,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
 
       {/* ---------------- HISTORY VIEW (default when student selected) ---------------- */}
       {!editingPlanId && selectedClient && (
-        <section className="bg-white border border-neutral-200 overflow-hidden">
+        <section className="no-print bg-white border border-neutral-200 overflow-hidden">
           <div className="bg-[#0A0A0C] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-sheet italic text-lg font-extrabold uppercase tracking-wider">
@@ -1000,6 +1009,24 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() =>
+                          setPrintingPlan({
+                            client: selectedClient,
+                            title: plan.name,
+                            days: plan.days,
+                            cover: plan.cover,
+                            initialScope: 'all',
+                          })
+                        }
+                        title="Imprimir o guardar PDF de esta planificación"
+                        aria-label={`Imprimir ${plan.name}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-neutral-300 bg-white text-xs font-medium text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Imprimir</span>
+                      </button>
+                      <button
+                        type="button"
                         disabled={isActive}
                         onClick={() => handleDeleteHistoryPlan(plan)}
                         aria-label={
@@ -1031,8 +1058,8 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
 
       {/* ---------------- PLAN EDITOR ---------------- */}
       {editingPlanId && coverDraft && draftDays.length > 0 && (
-        <div className="space-y-4">
-          {/* Editor Header: Back to history, Name, Date, Active checkbox, Save */}
+        <div className="no-print space-y-4">
+          {/* Editor Header: Back to history, Name, Date, Active checkbox, Print, Save */}
           <div className="bg-white border border-neutral-300 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
@@ -1054,6 +1081,24 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                   />
                   Marcar como <strong className="text-[#005cf8]">EN PROGRESO</strong>
                 </label>
+                {selectedClient && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPrintingPlan({
+                        client: selectedClient,
+                        title: planName,
+                        days: draftDays,
+                        cover: coverDraft,
+                        initialScope: editorTab === 'cover' ? 'cover' : 'all',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Imprimir PDF
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={saving}
@@ -1825,7 +1870,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4"
+          className="no-print fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4"
           onClick={() => setAssignModalPlan(null)}
         >
           <div
@@ -1880,6 +1925,18 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* PDF Print Preview & Staging Modal */}
+      {printingPlan && (
+        <PlanPdfPrintModal
+          client={printingPlan.client}
+          planTitle={printingPlan.title}
+          routines={printingPlan.days}
+          cover={printingPlan.cover}
+          initialScope={printingPlan.initialScope}
+          onClose={() => setPrintingPlan(null)}
+        />
       )}
     </div>
   );

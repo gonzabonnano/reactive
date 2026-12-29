@@ -8,9 +8,16 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { loadClientPhones } from '../lib/adminStore';
-import { cleanDni, formatCurrency, formatDateEs, getPaymentStatusLabel } from '../lib/utils';
+import { loadClientAvatar, loadClientPhones } from '../lib/adminStore';
+import { cleanDni, formatDateEs, getPaymentStatusLabel } from '../lib/utils';
 import { ClientProfile, PaymentStatus } from '../types';
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'AL';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export type ClientDirectoryFilter = 'all' | 'al_dia' | 'por_vencer' | 'vencido' | 'suspendido';
 
@@ -169,7 +176,7 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar alumno por nombre, DNI, plan o teléfono..."
+            placeholder="Buscar alumno por nombre, DNI o teléfono..."
             className="w-full h-10 pl-9 pr-9 border border-neutral-300 bg-white text-sm focus:outline-none focus:border-[#005cf8]"
           />
           {searchQuery && (
@@ -298,21 +305,19 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
       {/* Full Student Directory Table */}
       <section className="bg-white border border-neutral-200 overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[780px] text-xs">
+          <table className="w-full text-left border-collapse min-w-[640px] text-xs">
             <thead>
               <tr className="bg-[#0A0A0C] text-white font-semibold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4">Alumno</th>
-                <th className="py-3 px-3">Plan actual</th>
-                <th className="py-3 px-3 text-right">Cuota</th>
+                <th className="py-3 px-3">Estado de cuota</th>
                 <th className="py-3 px-3">Vencimiento</th>
-                <th className="py-3 px-3">Estado</th>
                 <th className="py-3 px-4 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200">
               {filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-neutral-500">
+                  <td colSpan={4} className="py-10 text-center text-neutral-500">
                     {clients.length === 0
                       ? 'Todavía no hay alumnos registrados.'
                       : 'No hay alumnos que coincidan con los filtros aplicados.'}
@@ -322,36 +327,43 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
                 filteredClients.map((c) => {
                   const phone = clientPhones[c.dni] || '';
                   const digits = phone.replace(/[^\d]/g, '');
+                  const avatarSrc = c.avatarUrl || loadClientAvatar(c.dni);
                   return (
                     <tr key={c.dni} className="hover:bg-neutral-50 transition-colors">
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-sm text-[#111315]">
-                          {c.fullName}
-                        </div>
-                        <div className="text-[11px] font-mono tabular-nums text-neutral-500 mt-0.5">
-                          DNI {c.dni}
-                          {phone ? ` · ${phone}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="font-medium text-[#111315]">{c.planName}</div>
-                        <div className="text-[11px] text-neutral-500 mt-0.5">
-                          {c.cycleLabel} · Plan Nº {c.planNumber}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#111315]">
-                        {formatCurrency(c.monthlyFee, c.currency)}
-                      </td>
-                      <td className="py-3 px-3 font-mono tabular-nums text-neutral-600">
-                        <div>Día {c.dueDay || 10}</div>
-                        <div className="text-[11px] text-neutral-400">
-                          {formatDateEs(c.nextDueDate)}
+                        <div className="flex items-center gap-3 min-w-0">
+                          {avatarSrc ? (
+                            <img
+                              src={avatarSrc}
+                              alt={c.fullName}
+                              className="w-10 h-10 rounded-full object-cover border border-neutral-200 bg-neutral-100 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[#0A0A0C] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                              {getInitials(c.fullName)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm text-[#111315] truncate">
+                              {c.fullName}
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-neutral-500 mt-0.5 truncate">
+                              DNI {c.dni}
+                              {phone ? ` · ${phone}` : ''}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-3">
                         <span className={statusTextClass(c.active, c.paymentStatus)}>
                           {c.active ? getPaymentStatusLabel(c.paymentStatus) : 'Suspendido'}
                         </span>
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-neutral-600">
+                        <div>Día {c.dueDay || 10}</div>
+                        <div className="text-[11px] text-neutral-400">
+                          {formatDateEs(c.nextDueDate)}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -385,10 +397,11 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenClientByDni(c.dni)}
-                            className="inline-flex items-center gap-1 px-2.5 h-8 bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-[#005cf8] transition-colors"
+                            title={`Ir al perfil de ${c.fullName}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 h-8 bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-[#005cf8] transition-colors"
                           >
                             <UserCheck className="w-3.5 h-3.5" />
-                            Ficha
+                            Ir al perfil
                           </button>
                         </div>
                       </td>

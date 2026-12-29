@@ -729,9 +729,9 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 print:space-y-0">
       {/* Header Toolbar & Practical Top Navigation */}
-      <section className="bg-white border border-neutral-200 rounded-md overflow-hidden shadow-xs">
+      <section className="no-print bg-white border border-neutral-200 rounded-md overflow-hidden shadow-xs">
         <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-4">
           <div>
             <h2 className="font-sheet italic text-2xl font-extrabold uppercase tracking-wide text-[#111315] leading-none">
@@ -801,7 +801,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
       {feedback && (
         <div
-          className={`px-4 py-3 text-xs font-medium border ${
+          className={`no-print px-4 py-3 text-xs font-medium border ${
             feedback.type === 'ok'
               ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
               : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'

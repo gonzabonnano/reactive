@@ -1223,3 +1223,226 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
     </div>
   );
 };
+
+export interface PlanPdfPrintModalProps {
+  client: ClientProfile;
+  planTitle?: string;
+  routines: RoutineDay[];
+  cover?: PlanCoverData | null;
+  weightLogs?: WeightLog[];
+  initialScope?: string;
+  onClose: () => void;
+}
+
+const noopSaveWeightRow = async () => {};
+const noopOpenExercise = () => {};
+
+export const PlanPdfPrintModal: React.FC<PlanPdfPrintModalProps> = ({
+  client,
+  planTitle,
+  routines,
+  cover: coverProp,
+  weightLogs = [],
+  initialScope = 'all',
+  onClose,
+}) => {
+  const [scope, setScope] = useState<string>(initialScope);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const cover: PlanCoverData = useMemo(
+    () =>
+      coverProp
+        ? { ...buildDefaultCover(client), ...coverProp, dni: client.dni }
+        : buildDefaultCover(client),
+    [client, coverProp],
+  );
+
+  const includeCover = scope === 'all' || scope === 'cover';
+  const daysToPrint = useMemo(() => {
+    if (scope === 'all') return routines;
+    if (scope === 'cover') return [];
+    const match = routines.find((d) => d.dayCode === scope);
+    return match ? [match] : routines;
+  }, [routines, scope]);
+
+  const totalPages = (includeCover ? 1 : 0) + daysToPrint.length;
+  let pageNum = 0;
+
+  return (
+    <>
+      {/* Dedicated Print Output outside .no-print so PrintFitPage prints cleanly from Coach Panel */}
+      <div className="print-staging">
+        {includeCover && (
+          <PrintFitPage mode="print">
+            <PlanCoverSheet
+              client={client}
+              cover={cover}
+              routines={routines}
+              sessionChecks={{}}
+              isPrintClone
+              showCoverTable
+            />
+          </PrintFitPage>
+        )}
+        {daysToPrint.map((day) => (
+          <PrintFitPage key={`coach-print-${day.id}`} mode="print">
+            <DaySheetContent
+              client={client}
+              day={day}
+              weightLogs={weightLogs}
+              onSaveWeightRow={noopSaveWeightRow}
+              onOpenExercise={noopOpenExercise}
+              isPrintClone
+              savingKey={null}
+              lastSavedKey={null}
+            />
+          </PrintFitPage>
+        ))}
+      </div>
+
+      {/* Floating PDF Print Preview Modal */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Vista previa para imprimir PDF"
+        className="no-print fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+        onClick={onClose}
+      >
+        <div
+          className="w-full max-w-5xl max-h-[94vh] bg-[#E5E7EB] border border-neutral-400 shadow-2xl flex flex-col overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bg-[#0A0A0C] text-white px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-white/15 shrink-0">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="font-sheet italic text-base sm:text-lg font-extrabold uppercase tracking-wider">
+                  Imprimir PDF
+                </h3>
+                <span className="text-[11px] font-mono text-neutral-400">
+                  {totalPages} {totalPages === 1 ? 'carilla A4' : 'carillas A4'} · 1 hoja por sección
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-400 truncate mt-0.5">
+                {client.fullName}
+                {planTitle ? ` · ${planTitle}` : ''}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center bg-white/10 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setScope('all')}
+                  className={`px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    scope === 'all'
+                      ? 'bg-white text-[#0A0A0C] font-semibold'
+                      : 'text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  Semana completa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope('cover')}
+                  className={`px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    scope === 'cover'
+                      ? 'bg-white text-[#0A0A0C] font-semibold'
+                      : 'text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  Carátula
+                </button>
+                {routines.map((d) => (
+                  <button
+                    key={`scope-${d.dayCode}`}
+                    type="button"
+                    onClick={() => setScope(d.dayCode)}
+                    className={`px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                      scope === d.dayCode
+                        ? 'bg-white text-[#0A0A0C] font-semibold'
+                        : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    Día {d.dayCode}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Imprimir
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar vista previa"
+                className="p-1.5 text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+            {includeCover && (() => {
+              pageNum += 1;
+              return (
+                <div className="max-w-[773px] mx-auto space-y-1.5">
+                  <p className="text-[11px] font-mono text-neutral-600 text-right">
+                    Carilla {pageNum} de {totalPages} · Carátula y Entrada en calor
+                  </p>
+                  <PrintFitPage mode="preview">
+                    <PlanCoverSheet
+                      client={client}
+                      cover={cover}
+                      routines={routines}
+                      sessionChecks={{}}
+                      isPrintClone
+                      showCoverTable
+                    />
+                  </PrintFitPage>
+                </div>
+              );
+            })()}
+
+            {daysToPrint.map((day) => {
+              pageNum += 1;
+              return (
+                <div key={`coach-prev-${day.id}`} className="max-w-[773px] mx-auto space-y-1.5">
+                  <p className="text-[11px] font-mono text-neutral-600 text-right">
+                    Carilla {pageNum} de {totalPages} · {day.title}
+                  </p>
+                  <PrintFitPage mode="preview">
+                    <DaySheetContent
+                      client={client}
+                      day={day}
+                      weightLogs={weightLogs}
+                      onSaveWeightRow={noopSaveWeightRow}
+                      onOpenExercise={noopOpenExercise}
+                      isPrintClone
+                      savingKey={null}
+                      lastSavedKey={null}
+                    />
+                  </PrintFitPage>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+};
+
