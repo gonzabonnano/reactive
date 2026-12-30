@@ -244,6 +244,7 @@ export interface ExpenseItem {
   id: string;
   concept: string;
   amount: number;
+  notes?: string;
 }
 
 export interface MonthlyLedger {

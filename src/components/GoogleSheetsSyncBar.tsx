@@ -3,12 +3,14 @@ import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   ExternalLink,
   Link2,
   Loader2,
   LogOut,
   RefreshCw,
   Sheet,
+  ShieldCheck,
   Unlink,
   X,
 } from 'lucide-react';
@@ -23,16 +25,21 @@ import {
   signOutGoogleSheets,
 } from '../lib/googleSheetsAuth';
 import {
+  applyImportPreviewToLedger,
   createPaymentsSpreadsheet,
   extractSpreadsheetId,
   fetchSpreadsheetInfo,
   getMonthTabTitle,
   GoogleSheetConfig,
+  importSheetTabPreview,
   loadSheetConfig,
   saveSheetConfig,
+  SheetImportPreview,
   SheetsAuthError,
+  SpreadsheetTabMeta,
   syncLedgerToSpreadsheet,
 } from '../lib/googleSheetsSync';
+import { formatCurrency } from '../lib/utils';
 import { ClientProfile, MonthlyLedger } from '../types';
 
 interface GoogleSheetsSyncBarProps {
@@ -40,6 +47,11 @@ interface GoogleSheetsSyncBarProps {
   clients: ClientProfile[];
   /** Incremented whenever the user edits entries or expenses in the active ledger. */
   changeVersion: number;
+  onImportFromSheet: (
+    importedLedger: MonthlyLedger,
+    preview: SheetImportPreview,
+  ) => Promise<void>;
+  onSelectMonthKey?: (monthKey: string) => void;
 }
 
 type ConfirmAction =
@@ -78,6 +90,8 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   ledger,
   clients,
   changeVersion,
+  onImportFromSheet,
+  onSelectMonthKey,
 }) => {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
@@ -93,6 +107,18 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkValue, setLinkValue] = useState('');
   const [linkingBusy, setLinkingBusy] = useState(false);
+
+  // Import from Google Sheets Modal state
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [loadingTabs, setLoadingTabs] = useState(false);
+  const [availableTabs, setAvailableTabs] = useState<SpreadsheetTabMeta[]>([]);
+  const [selectedImportTab, setSelectedImportTab] = useState<string>('');
+  const [analyzingTab, setAnalyzingTab] = useState(false);
+  const [importPreview, setImportPreview] = useState<SheetImportPreview | null>(null);
+  const [includeUnmatched, setIncludeUnmatched] = useState(true);
+  const [applyingImport, setApplyingImport] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
   const inIframe = isEmbeddedIframe();
 
   const debounceRef = useRef<number | null>(null);
@@ -138,11 +164,9 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const runSync = useCallback(
     async (activeToken: string, activeConfig: GoogleSheetConfig, silent = false) => {
       if (!silent) {
-        setSyncState('syncing');
         setStatusMessage(null);
-      } else {
-        setSyncState('syncing');
       }
+      setSyncState('syncing');
 
       try {
         const result = await syncLedgerToSpreadsheet(
@@ -158,7 +182,11 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setConfig(updatedConfig);
         saveSheetConfig(updatedConfig);
         setSyncState('ok');
-        setStatusMessage(`Sincronizado (${result.tabTitle}) · ${result.rowCount} alumnos.`);
+        setStatusMessage(
+          result.createdTab
+            ? `Solapa "${result.tabTitle}" creada con formato REACTIVE y ${result.rowCount} filas sincronizadas.`
+            : `Solapa "${result.tabTitle}" actualizada · ${result.rowCount} filas.`,
+        );
       } catch (error) {
         if (error instanceof SheetsAuthError) {
           handleAuthExpired(error.message);
@@ -167,7 +195,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setSyncState('error');
         setStatusMessage(
           error instanceof Error
-            ? error.message.slice(0, 160)
+            ? error.message.slice(0, 180)
             : 'No se pudo sincronizar con Google Sheets.',
         );
       }
@@ -214,7 +242,9 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       setToken(result.accessToken);
       setNeedsAuth(false);
       setAuthErrorKind(null);
-      setStatusMessage('Cuenta de Google conectada. Ya podés crear o vincular tu planilla.');
+      setStatusMessage(
+        'Cuenta de Google conectada. Podés vincular tu planilla existente o crear una nueva.',
+      );
     } catch (error) {
       setSyncState('error');
       if (error instanceof GoogleSheetsAuthError) {
@@ -293,7 +323,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setConfig(created);
         setSyncState('ok');
         setStatusMessage(
-          `Planilla "${created.title}" creada y sincronizada con auto-sincronización activa.`,
+          `Planilla "${created.title}" creada con solapa "${getMonthTabTitle(latestLedgerRef.current)}" y auto-sync activa.`,
         );
       } catch (error) {
         if (error instanceof SheetsAuthError) {
@@ -303,7 +333,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setSyncState('error');
         setStatusMessage(
           error instanceof Error
-            ? error.message.slice(0, 160)
+            ? error.message.slice(0, 180)
             : 'No se pudo crear la planilla en Google Sheets.',
         );
       }
@@ -349,7 +379,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       setLinkValue('');
       setSyncState('ok');
       setStatusMessage(
-        `Vinculada "${nextConfig.title}". Confirmá "Sincronizar ahora" o activá la auto-sincronización para actualizar los datos.`,
+        `Vinculada "${nextConfig.title}" (${meta.sheets.length} solapas). Ninguna solapa fue modificada todavía.`,
       );
     } catch (error) {
       if (error instanceof SheetsAuthError) {
@@ -359,7 +389,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       setSyncState('error');
       setStatusMessage(
         error instanceof Error
-          ? error.message.slice(0, 160)
+          ? error.message.slice(0, 180)
           : 'No se pudo acceder a esa planilla.',
       );
     } finally {
@@ -376,6 +406,101 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       setStatusMessage('Auto-sincronización pausada.');
     } else {
       setConfirmAction({ kind: 'enable_auto' });
+    }
+  };
+
+  const analyzeSheetTab = useCallback(
+    async (tabTitle: string) => {
+      if (!token || !config || !tabTitle) return;
+      setAnalyzingTab(true);
+      setImportError(null);
+      try {
+        const preview = await importSheetTabPreview(
+          token,
+          config.spreadsheetId,
+          tabTitle,
+          latestClientsRef.current,
+        );
+        setImportPreview(preview);
+      } catch (error) {
+        if (error instanceof SheetsAuthError) {
+          setImportModalOpen(false);
+          handleAuthExpired(error.message);
+          return;
+        }
+        setImportError(
+          error instanceof Error
+            ? error.message.slice(0, 180)
+            : 'No se pudo leer esa solapa de Google Sheets.',
+        );
+      } finally {
+        setAnalyzingTab(false);
+      }
+    },
+    [token, config, handleAuthExpired],
+  );
+
+  const handleOpenImportModal = async () => {
+    if (!token || !config) return;
+    setImportModalOpen(true);
+    setImportPreview(null);
+    setImportError(null);
+    setLoadingTabs(true);
+
+    try {
+      const meta = await fetchSpreadsheetInfo(token, config.spreadsheetId);
+      const tabs = meta.sheets.map((s) => s.properties);
+      setAvailableTabs(tabs);
+
+      const desiredTitle = getMonthTabTitle(latestLedgerRef.current).toLowerCase();
+      const preferredTab =
+        tabs.find((t) => t.title.trim().toLowerCase() === desiredTitle) ||
+        tabs[0];
+
+      if (preferredTab) {
+        setSelectedImportTab(preferredTab.title);
+        await analyzeSheetTab(preferredTab.title);
+      }
+    } catch (error) {
+      if (error instanceof SheetsAuthError) {
+        setImportModalOpen(false);
+        handleAuthExpired(error.message);
+        return;
+      }
+      setImportError(
+        error instanceof Error
+          ? error.message.slice(0, 180)
+          : 'No se pudieron obtener las solapas de la planilla.',
+      );
+    } finally {
+      setLoadingTabs(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importPreview) return;
+    setApplyingImport(true);
+    setImportError(null);
+    try {
+      const mergedLedger = applyImportPreviewToLedger(importPreview, ledger, {
+        includeUnmatched,
+      });
+      await onImportFromSheet(mergedLedger, importPreview);
+      setImportModalOpen(false);
+      setSyncState('ok');
+      setStatusMessage(
+        `Importados ${
+          includeUnmatched ? importPreview.rows.length : importPreview.matchedCount
+        } alumnos y ${importPreview.expenses.length} gastos desde "${importPreview.tabTitle}" hacia ${getMonthTabTitle(ledger)}.`,
+      );
+    } catch (error) {
+      setImportError(
+        error instanceof Error
+          ? error.message.slice(0, 180)
+          : 'No se pudieron aplicar los datos importados.',
+      );
+    } finally {
+      setApplyingImport(false);
     }
   };
 
@@ -397,7 +522,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               <Sheet className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <h4 className="text-sm font-bold text-[#111315]">
                   Google Sheets · Pagos y Caja
                 </h4>
@@ -412,12 +537,12 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                 {isCheckingAuth
                   ? 'Verificando conexión con Google...'
                   : needsAuth
-                  ? 'Conectá tu cuenta de Google para crear una planilla y sincronizar automáticamente efectivo, transferencias y gastos.'
+                  ? 'Conectá tu cuenta de Google para vincular tu plantilla productiva, importar cuotas o generar la solapa de prueba sin pisar datos reales.'
                   : !config
-                  ? `Conectado como ${user?.email || 'tu cuenta de Google'}. Creá la planilla automática o vinculá una existente.`
+                  ? `Conectado como ${user?.email || 'tu cuenta de Google'}. Vinculá tu Excel productivo (ej: CUOTAS - REACTIVE 2026) o creá uno nuevo.`
                   : config.autoSync
-                  ? `Auto-sincronización activa hacia la pestaña "${monthTab}".`
-                  : `Auto-sincronización pausada. Tocá "Sincronizar ahora" para actualizar "${monthTab}".`}
+                  ? `Auto-sync activa solo sobre la solapa "${monthTab}". Tus otras solapas quedan intactas.`
+                  : `Auto-sync pausada (modo seguro). Solapa destino: "${monthTab}". Podés traer datos o generar "${monthTab}" cuando quieras.`}
               </p>
             </div>
           </div>
@@ -469,24 +594,24 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               <>
                 <button
                   type="button"
+                  onClick={() => setShowLinkInput((v) => !v)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0A0A0C] hover:bg-[#005cf8] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  Vincular mi plantilla existente
+                </button>
+                <button
+                  type="button"
                   onClick={() => setConfirmAction({ kind: 'create' })}
                   disabled={syncState === 'syncing'}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-neutral-200 bg-white hover:border-[#005cf8] hover:text-[#005cf8] text-xs font-semibold text-[#111315] transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
                   {syncState === 'syncing' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Sheet className="w-3.5 h-3.5" />
                   )}
-                  Crear Google Sheet de Pagos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowLinkInput((v) => !v)}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-neutral-200 bg-white hover:border-[#111315] text-xs font-medium text-neutral-700 transition-colors whitespace-nowrap"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  Vincular existente
+                  Crear hoja nueva
                 </button>
                 <button
                   type="button"
@@ -499,6 +624,40 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               </>
             ) : (
               <>
+                {ledger.monthKey !== '2027-01' && onSelectMonthKey && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectMonthKey('2027-01')}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-[#005cf8]/30 bg-[#005cf8]/10 hover:bg-[#005cf8]/15 text-[#005cf8] text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Ir a solapa ENERO
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleOpenImportModal()}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-neutral-300 bg-white hover:border-[#005cf8] hover:text-[#005cf8] text-xs font-semibold text-[#111315] transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Traer desde Sheets
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction({ kind: 'sync_now' })}
+                  disabled={syncState === 'syncing'}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0A0A0C] hover:bg-[#005cf8] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
+                  />
+                  {syncState === 'syncing'
+                    ? 'Sincronizando...'
+                    : `Enviar a solapa ${monthTab}`}
+                </button>
+
                 <button
                   type="button"
                   onClick={handleToggleAutoSync}
@@ -514,18 +673,6 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                     }`}
                   />
                   {config.autoSync ? 'Auto-sync ON' : 'Auto-sync OFF'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction({ kind: 'sync_now' })}
-                  disabled={syncState === 'syncing'}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0A0A0C] hover:bg-[#005cf8] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
-                  />
-                  {syncState === 'syncing' ? 'Sincronizando...' : 'Sincronizar ahora'}
                 </button>
 
                 <a
@@ -552,7 +699,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
           </div>
         </div>
 
-        {/* Optional link existing spreadsheet form */}
+        {/* Link existing production spreadsheet form */}
         {!needsAuth && !config && showLinkInput && (
           <form
             onSubmit={handleLinkExisting}
@@ -562,15 +709,15 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               type="text"
               value={linkValue}
               onChange={(e) => setLinkValue(e.target.value)}
-              placeholder="Pegá el enlace o ID de tu Google Sheet..."
+              placeholder="Pegá el enlace o ID de tu planilla (ej: CUOTAS - REACTIVE 2026)..."
               className="flex-1 h-9 px-3 rounded-xl border border-neutral-300 text-xs focus:outline-none focus:border-[#005cf8]"
             />
             <button
               type="submit"
               disabled={linkingBusy || !linkValue.trim()}
-              className="h-9 px-4 rounded-xl bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-[#005cf8] disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="h-9 px-4 rounded-xl bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
-              {linkingBusy ? 'Verificando...' : 'Vincular'}
+              {linkingBusy ? 'Verificando...' : 'Vincular planilla'}
             </button>
           </form>
         )}
@@ -596,6 +743,180 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         )}
       </section>
 
+      {/* Import from Google Sheets Modal */}
+      {importModalOpen && config && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Importar desde Google Sheets"
+          className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-sans"
+          onClick={() => !applyingImport && setImportModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-[#0E1014] text-white border border-white/15 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              aria-hidden="true"
+              className="h-[2px] w-full bg-gradient-to-r from-[#005cf8] via-white/30 to-[#C2184C]"
+            />
+            <div className="p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    Traer datos desde Google Sheets
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Elegí qué solapa de &ldquo;{config.title}&rdquo; querés volcar a{' '}
+                    <strong className="text-white">{monthTab}</strong> en la web.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !applyingImport && setImportModalOpen(false)}
+                  aria-label="Cerrar"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {loadingTabs ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-neutral-300">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#6EA8FF]" />
+                  Leyendo solapas disponibles...
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={selectedImportTab}
+                      onChange={(e) => {
+                        const nextTab = e.target.value;
+                        setSelectedImportTab(nextTab);
+                        void analyzeSheetTab(nextTab);
+                      }}
+                      className="flex-1 h-10 px-3 rounded-xl bg-[#161920] border border-white/15 text-xs font-semibold text-white focus:outline-none focus:border-[#005cf8]"
+                    >
+                      {availableTabs.map((t) => (
+                        <option key={t.sheetId} value={t.title} className="bg-[#0E1014]">
+                          {t.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void analyzeSheetTab(selectedImportTab)}
+                      disabled={analyzingTab || !selectedImportTab}
+                      className="h-10 px-4 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50"
+                    >
+                      {analyzingTab ? 'Analizando...' : 'Re-analizar'}
+                    </button>
+                  </div>
+
+                  {analyzingTab ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-neutral-300">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#6EA8FF]" />
+                      Leyendo filas, montos y gastos de &ldquo;{selectedImportTab}&rdquo;...
+                    </div>
+                  ) : importPreview ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div className="rounded-xl bg-[#161920] border border-white/10 p-3">
+                          <span className="text-[10px] uppercase tracking-wider text-neutral-400">
+                            Alumnos detectados
+                          </span>
+                          <p className="text-lg font-bold font-mono tabular-nums text-white mt-0.5">
+                            {importPreview.rows.length}
+                          </p>
+                          <p className="text-[11px] text-neutral-400">
+                            {importPreview.matchedCount} con DNI · {importPreview.unmatchedCount} sin DNI
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#65A30D]/20 border border-[#65A30D]/40 p-3">
+                          <span className="text-[10px] uppercase tracking-wider text-lime-300">
+                            Efectivo
+                          </span>
+                          <p className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
+                            {formatCurrency(importPreview.totalCash, 'ARS')}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#005cf8]/20 border border-[#005cf8]/40 p-3">
+                          <span className="text-[10px] uppercase tracking-wider text-[#8FB9FF]">
+                            Transferencia
+                          </span>
+                          <p className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
+                            {formatCurrency(importPreview.totalTransfer, 'ARS')}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 text-xs text-neutral-300 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          Estado: <strong className="text-emerald-400">{importPreview.paidCount} ✅</strong> ·{' '}
+                          <strong className="text-red-400">{importPreview.oweCount} ❌</strong>
+                        </span>
+                        <span>
+                          Gastos: <strong className="text-red-400">{importPreview.expenses.length} ítems ({formatCurrency(importPreview.totalExpenses, 'ARS')})</strong>
+                        </span>
+                      </div>
+
+                      {importPreview.unmatchedCount > 0 && (
+                        <label className="flex items-start gap-2.5 rounded-xl bg-white/[0.03] border border-white/10 p-3 text-xs text-neutral-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={includeUnmatched}
+                            onChange={(e) => setIncludeUnmatched(e.target.checked)}
+                            className="mt-0.5 rounded border-white/30 bg-black text-[#005cf8] focus:ring-[#005cf8]"
+                          />
+                          <span>
+                            Incluir también los{' '}
+                            <strong className="text-white">{importPreview.unmatchedCount} nombres</strong>{' '}
+                            de la planilla que todavía no tienen DNI cargado en la web (se verán completos en Pagos).
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {importError && (
+                    <div className="rounded-xl bg-red-500/10 border border-red-500/35 px-3.5 py-2.5 text-xs text-red-300">
+                      {importError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setImportModalOpen(false)}
+                      disabled={applyingImport}
+                      className="h-10 px-4 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 transition-colors"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleConfirmImport()}
+                      disabled={applyingImport || analyzingTab || !importPreview || importPreview.rows.length === 0}
+                      className="h-10 px-4 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-xs font-semibold text-white transition-colors disabled:opacity-50 inline-flex items-center gap-1.5"
+                    >
+                      {applyingImport ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Importando...
+                        </>
+                      ) : (
+                        <>Importar a {monthTab}</>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Explicit Confirmation Modal for Mutating Google Sheets Operations */}
       {confirmAction && (
         <div
@@ -619,9 +940,9 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                   {confirmAction.kind === 'create'
                     ? 'Crear planilla en Google Sheets'
                     : confirmAction.kind === 'sync_now'
-                    ? `Actualizar pestaña "${monthTab}"`
+                    ? `Sincronizar solo la solapa "${monthTab}"`
                     : confirmAction.kind === 'enable_auto'
-                    ? 'Activar auto-sincronización'
+                    ? `Activar auto-sync en "${monthTab}"`
                     : 'Desvincular planilla'}
                 </h3>
                 <button
@@ -636,11 +957,11 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
 
               <p className="text-xs text-neutral-300 leading-relaxed">
                 {confirmAction.kind === 'create'
-                  ? `Se va a crear una nueva hoja de cálculo llamada "REACTIVE · Pagos y Caja" en tu Google Sheets con la pestaña "${monthTab}", incluyendo los ${Object.keys(ledger.entries).length} alumnos, montos en efectivo, transferencias, gastos y fórmulas de totales.`
+                  ? `Se va a crear una nueva hoja de cálculo llamada "CUOTAS - REACTIVE" con la solapa "${monthTab}", replicando exactamente el diseño de tu plantilla (📲, CLIENTE, ESTADO, EFECTIVO, TRANSFERENCIA, OBSERVACIONES, MODALIDAD y GASTOS).`
                   : confirmAction.kind === 'sync_now'
-                  ? `Se va a sobrescribir el contenido de la pestaña "${monthTab}" en "${config?.title}" con los ${Object.keys(ledger.entries).length} alumnos y ${ledger.expenses.length} gasto(s) actuales.`
+                  ? `Se va a crear o actualizar únicamente la solapa "${monthTab}" dentro de "${config?.title}" con los ${Object.keys(ledger.entries).length} registros y ${ledger.expenses.length} gasto(s) actuales, conservando los colores y fórmulas de tu plantilla. Tus demás solapas productivas no se modifican.`
                   : confirmAction.kind === 'enable_auto'
-                  ? `A partir de ahora, cada cambio que hagas en efectivo, transferencias, estado, observaciones o gastos se va a actualizar automáticamente en la pestaña "${monthTab}" de "${config?.title}".`
+                  ? `Cada cambio que hagas en ${monthTab} (efectivo, transferencias, estado, observaciones, modalidad o gastos) se actualizará automáticamente únicamente en la solapa "${monthTab}" de "${config?.title}".`
                   : `Esto solo quita el vínculo dentro de la app. El archivo "${config?.title}" no se borra de tu Google Sheets.`}
               </p>
 

@@ -22,6 +22,7 @@ import {
   fetchMonthlyLedgerFromD1,
   saveMonthlyLedgerToD1,
 } from '../lib/gymService';
+import { SheetImportPreview } from '../lib/googleSheetsSync';
 import { formatCurrency } from '../lib/utils';
 import {
   CashflowStatus,
@@ -104,6 +105,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const [showExpenses, setShowExpenses] = useState(false);
   const [newExpConcept, setNewExpConcept] = useState('');
   const [newExpAmount, setNewExpAmount] = useState('');
+  const [newExpNotes, setNewExpNotes] = useState('');
 
   // Quick-Edit Student Modal
   const [editingEntry, setEditingEntry] = useState<MonthlyLedgerEntry | null>(null);
@@ -114,7 +116,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const [editDueDay, setEditDueDay] = useState('10');
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Merge roster changes without wiping already loaded entries
+  // Merge roster changes without wiping already loaded entries (including imported sheet rows)
   useEffect(() => {
     const base = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
     setLedger((prev) => {
@@ -128,6 +130,8 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
             clientName: mergedEntries[dni].clientName,
             dueDay: mergedEntries[dni].dueDay,
           };
+        } else {
+          mergedEntries[dni] = existingEntry;
         }
       }
       return {
@@ -242,11 +246,13 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     };
     persist(next, syncStatus);
 
-    if (patch.phone !== undefined) {
+    const isRealClient = clients.some((c) => c.dni === dni);
+
+    if (patch.phone !== undefined && isRealClient) {
       saveClientPhone(dni, patch.phone);
     }
 
-    if ((syncStatus && patch.status) || amountModified) {
+    if (isRealClient && ((syncStatus && patch.status) || amountModified)) {
       const methodParts: string[] = [];
       if (nextCash > 0) methodParts.push('Efectivo');
       if (nextTransfer > 0) methodParts.push('Transferencia');
@@ -280,7 +286,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     setEditName(client?.fullName || entry.clientName);
     setEditPhone(entry.phone || '');
     setEditFee(String(client?.monthlyFee ?? 60000));
-    setEditPlan(client?.planName || '');
+    setEditPlan(client?.planName || entry.modality || '');
     setEditDueDay(String(client?.dueDay || entry.dueDay || 10));
   };
 
@@ -288,19 +294,23 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     e.preventDefault();
     if (!editingEntry || !editName.trim()) return;
     const dueDayNum = Math.min(31, Math.max(1, parseInt(editDueDay, 10) || 10));
+    const existingClient = clients.find((c) => c.dni === editingEntry.dni);
     setSavingEdit(true);
     try {
-      await onUpdateClientBasics(editingEntry.dni, {
-        fullName: editName.trim(),
-        phone: editPhone.trim(),
-        monthlyFee: Math.max(0, Number(editFee) || 0),
-        planName: editPlan.trim() || 'Entrenamiento semipersonalizado',
-        dueDay: dueDayNum,
-      });
+      if (existingClient) {
+        await onUpdateClientBasics(editingEntry.dni, {
+          fullName: editName.trim(),
+          phone: editPhone.trim(),
+          monthlyFee: Math.max(0, Number(editFee) || 0),
+          planName: editPlan.trim() || 'Entrenamiento semipersonalizado',
+          dueDay: dueDayNum,
+        });
+      }
       updateEntry(editingEntry.dni, {
         clientName: editName.trim(),
         phone: editPhone.trim(),
         dueDay: dueDayNum,
+        modality: editPlan.trim() || editingEntry.modality,
       });
       setEditingEntry(null);
     } finally {
@@ -320,12 +330,39 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
           id: `exp_${Date.now().toString(36)}`,
           concept: newExpConcept.trim(),
           amount,
+          ...(newExpNotes.trim() ? { notes: newExpNotes.trim() } : {}),
         },
       ],
     };
     persist(next, true, 'POST');
     setNewExpConcept('');
     setNewExpAmount('');
+    setNewExpNotes('');
+  };
+
+  const handleImportFromSheet = async (
+    importedLedger: MonthlyLedger,
+    preview: SheetImportPreview,
+  ) => {
+    setLedger(importedLedger);
+    await saveMonthlyLedgerToD1(importedLedger, 'POST').catch(() => undefined);
+
+    for (const row of preview.rows) {
+      if (!row.matchedClient) continue;
+      const methodParts: string[] = [];
+      if (row.cashAmount > 0) methodParts.push('Efectivo');
+      if (row.transferAmount > 0) methodParts.push('Transferencia');
+      const totalAmt = row.cashAmount + row.transferAmount;
+      await onSyncClientStatus(
+        row.matchedClient.dni,
+        mapCashflowStatusToPaymentStatus(row.status),
+        {
+          amount: totalAmt > 0 ? totalAmt : undefined,
+          method: methodParts.join(' + ') || (row.status === 'PAGO' ? 'Google Sheets' : ''),
+          periodKey: importedLedger.monthKey,
+        },
+      ).catch(() => undefined);
+    }
   };
 
   const handleRemoveExpense = (id: string) => {
@@ -504,7 +541,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                 type="text"
                 value={newExpConcept}
                 onChange={(e) => setNewExpConcept(e.target.value)}
-                placeholder="Concepto (ej: Alquiler, Luz, Sueldo, Mancuernas...)"
+                placeholder="Concepto (ej: Alquiler, Luz, Sueldo...)"
                 className="flex-1 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
               />
               <input
@@ -512,7 +549,14 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                 value={newExpAmount}
                 onChange={(e) => setNewExpAmount(e.target.value)}
                 placeholder="Monto ARS"
-                className="w-full sm:w-36 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs font-mono text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
+                className="w-full sm:w-32 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs font-mono text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
+              />
+              <input
+                type="text"
+                value={newExpNotes}
+                onChange={(e) => setNewExpNotes(e.target.value)}
+                placeholder="Notas (opcional)"
+                className="w-full sm:w-44 h-9 px-3 bg-[#0A0A0C] border border-white/20 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#005cf8]"
               />
               <button
                 type="submit"
@@ -528,10 +572,17 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                 {ledger.expenses.map((exp) => (
                   <div
                     key={exp.id}
-                    className="px-3 py-2 flex items-center justify-between text-xs"
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
                   >
-                    <span className="text-neutral-200">{exp.concept}</span>
-                    <div className="flex items-center gap-3">
+                    <div className="min-w-0">
+                      <span className="text-neutral-200 font-medium">{exp.concept}</span>
+                      {exp.notes && (
+                        <span className="ml-2 text-[11px] text-neutral-400">
+                          · {exp.notes}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
                       <span className="font-mono tabular-nums font-bold text-red-400">
                         -{formatCurrency(exp.amount, 'ARS')}
                       </span>
@@ -552,11 +603,16 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         )}
       </section>
 
-      {/* Google Sheets Auto-Sync Integration */}
+      {/* Google Sheets Two-Way Sync Integration */}
       <GoogleSheetsSyncBar
         ledger={ledger}
         clients={clients}
         changeVersion={sheetsChangeVersion}
+        onImportFromSheet={handleImportFromSheet}
+        onSelectMonthKey={(monthKey) => {
+          const idx = MONTH_OPTIONS.findIndex((m) => m.key === monthKey);
+          if (idx >= 0) setMonthIdx(idx);
+        }}
       />
 
       {/* Search & Toolbar */}
@@ -611,24 +667,25 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
       {/* Excel-Style Spreadsheet Table */}
       <section className="bg-white border border-neutral-900 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[820px] text-xs">
+          <table className="w-full text-left border-collapse min-w-[980px] text-xs">
             <thead>
               <tr className="bg-[#0A0A0C] text-white font-bold uppercase tracking-wider text-[11px]">
                 <th className="py-2.5 px-2 text-center w-12" title="Editar datos del alumno">
                   <span className="sr-only">Editar</span>
                 </th>
-                <th className="py-2.5 px-3 min-w-[190px]">Cliente</th>
+                <th className="py-2.5 px-3 min-w-[180px]">Cliente</th>
                 <th className="py-2.5 px-2 w-32 text-center">Estado</th>
                 <th className="py-2.5 px-2 w-28 text-right bg-[#4D7C0F]/90">Efectivo</th>
                 <th className="py-2.5 px-2 w-32 text-right bg-[#005cf8]">Transferencia</th>
-                <th className="py-2.5 px-3 min-w-[180px]">Observaciones</th>
-                <th className="py-2.5 px-2 w-56 text-right">Acciones</th>
+                <th className="py-2.5 px-3 min-w-[170px]">Observaciones</th>
+                <th className="py-2.5 px-3 min-w-[155px]">Modalidad</th>
+                <th className="py-2.5 px-2 w-52 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody>
               {groupedByDueDay.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-neutral-500">
+                  <td colSpan={8} className="py-10 text-center text-neutral-500">
                     No hay clientes que coincidan con &ldquo;{searchQuery}&rdquo;.
                   </td>
                 </tr>
@@ -638,7 +695,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                     {/* Signature Blue Date Separator Row */}
                     <tr className="bg-[#005cf8] text-white">
                       <td
-                        colSpan={7}
+                        colSpan={8}
                         className="py-1 px-3 font-mono font-bold text-xs tracking-wider"
                       >
                         Vence {dateLabel}
@@ -647,6 +704,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
 
                     {rows.map((entry) => {
                       const obsAlert = /falta|debe|atras/i.test(entry.observations || '');
+                      const hasRealDni = clients.some((c) => c.dni === entry.dni);
                       return (
                         <tr
                           key={entry.dni}
@@ -669,7 +727,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                           <td className="py-1.5 px-3 bg-[#121417] text-white font-medium">
                             <div className="truncate">{entry.clientName}</div>
                             <div className="text-[10px] font-mono text-neutral-400">
-                              DNI {entry.dni}
+                              {hasRealDni ? `DNI ${entry.dni}` : 'Importado de planilla'}
                               {entry.phone ? ` · ${entry.phone}` : ''}
                             </div>
                           </td>
@@ -753,6 +811,19 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                             />
                           </td>
 
+                          {/* Modality */}
+                          <td className="p-0 bg-white border-l border-neutral-300">
+                            <input
+                              type="text"
+                              value={entry.modality || ''}
+                              onChange={(e) =>
+                                updateEntry(entry.dni, { modality: e.target.value })
+                              }
+                              placeholder="Modalidad..."
+                              className="w-full h-11 px-2.5 text-xs text-[#111315] placeholder:text-neutral-400 bg-transparent focus:outline-none focus:bg-neutral-50"
+                            />
+                          </td>
+
                           {/* Actions: Enviar recordatorio + WA Tilde + Ver ficha */}
                           <td className="py-1.5 px-2.5 bg-white border-l border-neutral-300 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
@@ -763,7 +834,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#15803D] text-white text-[11px] font-semibold hover:bg-[#166534] transition-colors"
                               >
                                 <MessageCircle className="w-3 h-3" />
-                                Enviar recordatorio
+                                Recordatorio
                               </button>
 
                               <button
@@ -790,14 +861,16 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                                 )}
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => onOpenClientByDni(entry.dni)}
-                                title="Ver ficha del alumno"
-                                className="inline-flex items-center justify-center p-1.5 bg-[#0A0A0C] text-white hover:bg-neutral-800"
-                              >
-                                <UserCheck className="w-3.5 h-3.5" />
-                              </button>
+                              {hasRealDni && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenClientByDni(entry.dni)}
+                                  title="Ver ficha del alumno"
+                                  className="inline-flex items-center justify-center p-1.5 bg-[#0A0A0C] text-white hover:bg-neutral-800"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -831,7 +904,9 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                   Edición rápida
                 </h4>
                 <p className="text-[11px] font-mono text-neutral-400">
-                  DNI {editingEntry.dni}
+                  {clients.some((c) => c.dni === editingEntry.dni)
+                    ? `DNI ${editingEntry.dni}`
+                    : 'Registro importado de planilla'}
                 </p>
               </div>
               <button
