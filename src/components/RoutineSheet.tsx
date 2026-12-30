@@ -8,10 +8,26 @@ import {
   saveSessionChecks,
 } from '../lib/adminStore';
 import { exportPreviewPagesToPdf, tryBrowserPrint } from '../lib/pdfExport';
-import { ClientProfile, ExerciseItem, PlanCoverSheet as PlanCoverData, RoutineDay, WeightLog } from '../types';
+import { ClientProfile, ExerciseItem, PlanCoverSheet as PlanCoverData, RoutineBlock, RoutineDay, WeightLog } from '../types';
 import { formatDateEs, parseNumericWeight } from '../lib/utils';
 import { PlanCoverSheet } from './PlanCoverSheet';
 import { PrintFitPage } from './PrintFitPage';
+import { VideoPreviewModal } from './VideoPreviewModal';
+
+interface PreviewVideoState {
+  title: string;
+  category?: string;
+  youtubeVideoId?: string;
+  youtubeSearchQuery?: string;
+  cue?: string;
+  steps?: string[];
+}
+
+function isListModeBlock(block: RoutineBlock): boolean {
+  if (block.layoutMode === 'list') return true;
+  if (block.layoutMode === 'table') return false;
+  return block.code === 'B3';
+}
 
 interface RoutineSheetProps {
   client: ClientProfile;
@@ -65,6 +81,7 @@ interface DaySheetContentProps {
   weightLogs: WeightLog[];
   onSaveWeightRow: (log: WeightLog) => Promise<void>;
   onOpenExercise: (exercise: ExerciseItem, dayCode: string, accentHex: string) => void;
+  onPreviewVideo?: (video: PreviewVideoState) => void;
   isPrintClone?: boolean;
   savingKey: string | null;
   lastSavedKey: string | null;
@@ -76,6 +93,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
   weightLogs,
   onSaveWeightRow,
   onOpenExercise,
+  onPreviewVideo,
   isPrintClone = false,
   savingKey,
   lastSavedKey,
@@ -218,10 +236,229 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
             </div>
 
             {/* Exercises stack inside the block */}
+            {isListModeBlock(block) ? (
+              (() => {
+                const firstEx = block.exercises[0];
+                if (!firstEx) return null;
+                const metricHeader = firstEx.metricHeader || 'RIR*';
+                const tableWeeks =
+                  firstEx.weeks && firstEx.weeks.length > 0
+                    ? firstEx.weeks
+                    : [
+                        {
+                          weekLabel: 'SEMANA 1-4',
+                          sets: '',
+                          reps: '',
+                          rest: '',
+                          rirOrPct: '',
+                        },
+                      ];
+                const rowCount = tableWeeks.length;
+
+                return (
+                  <div className="border-t border-l border-neutral-800">
+                    <div className="flex items-stretch">
+                      <div className="flex-1 min-w-0 flex flex-col">
+                        {/* Top Header Row: Left category label + stacked exercises one below the other */}
+                        <div className={`flex border-b border-neutral-800 ${isPrintClone ? 'flex-row' : 'flex-col sm:flex-row'}`}>
+                          <div className={`shrink-0 flex items-center bg-[#FAFAFA] border-neutral-800 ${isPrintClone ? 'w-[104px] px-2 py-1.5 border-r justify-center' : 'sm:w-[116px] px-2.5 py-2.5 sm:border-r border-b sm:border-b-0 justify-between sm:justify-center'}`}>
+                            <span className="text-[11px] font-semibold italic text-neutral-700 text-center leading-tight">
+                              {firstEx.categoryLabel || 'Auxiliar'}
+                            </span>
+                            {!isPrintClone && (
+                              <span
+                                className="sm:hidden font-sheet italic text-sm font-bold px-1.5 py-0.5 text-white"
+                                style={{ backgroundColor: block.colorHex }}
+                              >
+                                {firstEx.code}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className={`flex-1 flex flex-col justify-center ${isPrintClone ? 'px-3 py-1.5 gap-0.5' : 'px-3.5 py-2.5 gap-1.5'}`}>
+                            {block.exercises.map((ex) => {
+                              const hasVideo = Boolean(ex.youtubeVideoId);
+                              const openAuxVideo = () => {
+                                if (!hasVideo || !onPreviewVideo) return;
+                                onPreviewVideo({
+                                  title: ex.name,
+                                  category: ex.categoryLabel || 'Auxiliar',
+                                  youtubeVideoId: ex.youtubeVideoId,
+                                  youtubeSearchQuery: ex.youtubeSearchQuery,
+                                  cue: ex.coachCue,
+                                  steps: ex.steps,
+                                });
+                              };
+
+                              return (
+                                <div key={ex.id} className="w-full">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                      <span className={`font-sans italic font-bold text-[#111315] leading-snug ${isPrintClone ? 'text-[12.5px]' : 'text-sm'}`}>
+                                        - {ex.name}
+                                      </span>
+                                      {(ex.linkedExercises || []).map((lnk) => (
+                                        <span
+                                          key={lnk.id}
+                                          className={`font-sans italic font-semibold text-neutral-700 leading-snug ${isPrintClone ? 'text-[11.5px]' : 'text-xs'}`}
+                                        >
+                                          - {lnk.name}
+                                          {lnk.dose ? ` ${lnk.dose}` : ''}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {ex.dose && (
+                                        <span className={`font-mono tabular-nums font-bold text-[#111315] whitespace-nowrap ${isPrintClone ? 'text-[11.5px]' : 'text-xs'}`}>
+                                          {ex.dose}
+                                        </span>
+                                      )}
+                                      {hasVideo && (
+                                        isPrintClone ? (
+                                          <span
+                                            className="inline-flex items-center justify-center w-4 h-4 rounded border border-neutral-400 text-neutral-700"
+                                            aria-label="Tiene video"
+                                          >
+                                            <Play className="w-2 h-2 fill-current" />
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={openAuxVideo}
+                                            title={`Ver video de ${ex.name}`}
+                                            aria-label={`Ver video de ${ex.name}`}
+                                            className="no-print inline-flex items-center justify-center w-6 h-6 rounded border border-neutral-300 bg-[#FAFAFA] hover:border-[#005cf8] hover:bg-[#EEF4FF] transition-colors"
+                                            style={{ color: block.colorHex }}
+                                          >
+                                            <Play className="w-2.5 h-2.5 fill-current" />
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  </div>
+                                  {ex.coachCue && (
+                                    <p className={`italic text-neutral-600 leading-snug pl-2.5 ${isPrintClone ? 'text-[10px]' : 'text-[11px]'}`}>
+                                      {ex.coachCue}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Same Weekly Table Format as B1/B2 */}
+                        <div className={isPrintClone ? '' : 'overflow-x-auto'}>
+                          <table className={`w-full border-collapse table-fixed ${isPrintClone ? '' : 'min-w-[560px]'}`}>
+                            <colgroup>
+                              <col className={isPrintClone ? 'w-[104px]' : 'w-[116px]'} />
+                              <col className={isPrintClone ? 'w-[10%]' : 'w-[58px]'} />
+                              <col className={isPrintClone ? 'w-[10%]' : 'w-[54px]'} />
+                              <col className={isPrintClone ? 'w-[10%]' : 'w-[58px]'} />
+                              <col className={isPrintClone ? 'w-[10%]' : 'w-[54px]'} />
+                              <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                              <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                              <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                              <col className={isPrintClone ? 'w-[11%]' : 'w-[64px]'} />
+                            </colgroup>
+                            <tbody>
+                              {tableWeeks.map((w) => {
+                                const logId = makeWeightLogId(day.dayCode, firstEx.id, w.weekLabel);
+                                const existing = findLog(weightLogs, day.dayCode, firstEx.id, w.weekLabel);
+                                const rowDraft = drafts[logId] || {
+                                  kg1: existing?.kg1 || '',
+                                  kg2: existing?.kg2 || '',
+                                  kg3: existing?.kg3 || '',
+                                  kg4: existing?.kg4 || '',
+                                };
+
+                                return (
+                                  <tr key={w.weekLabel} className="border-b border-neutral-800 last:border-b-0">
+                                    <td className={`bg-[#111315] text-white font-sheet italic font-bold tracking-wider border-r border-neutral-700 whitespace-nowrap ${isPrintClone ? 'text-[11px] px-2 py-0.5' : 'text-xs sm:text-[13px] px-2.5 py-1.5'}`}>
+                                      {w.weekLabel}
+                                    </td>
+                                    <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
+                                      {w.sets}
+                                    </td>
+                                    <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
+                                      {w.reps}
+                                    </td>
+                                    <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-400 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
+                                      {w.rest}
+                                    </td>
+                                    <td className={`text-center font-mono tabular-nums font-medium text-[#111315] border-r border-neutral-800 ${isPrintClone ? 'text-[11px] py-0.5' : 'text-xs sm:text-[13px] py-1.5'}`}>
+                                      {w.rirOrPct || '—'}
+                                    </td>
+                                    {(['kg1', 'kg2', 'kg3', 'kg4'] as const).map((field) => (
+                                      <td
+                                        key={field}
+                                        className="p-0 border-r border-neutral-400 last:border-r-0 bg-white focus-within:bg-[#FDF8FA]"
+                                      >
+                                        {isPrintClone ? (
+                                          <div className="h-[22px] flex items-center justify-center font-mono tabular-nums text-[11px] font-semibold text-[#111315]">
+                                            {existing?.[field] || ''}
+                                          </div>
+                                        ) : (
+                                          <input
+                                            type="text"
+                                            inputMode="decimal"
+                                            aria-label={`${firstEx.name} ${w.weekLabel} ${field.toUpperCase()}`}
+                                            placeholder="—"
+                                            value={rowDraft[field]}
+                                            onChange={(e) => updateDraftCell(logId, field, e.target.value)}
+                                            onBlur={() => commitRow(firstEx, w.weekLabel)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                (e.target as HTMLInputElement).blur();
+                                              }
+                                            }}
+                                            className="w-full h-9 sm:h-8 text-center font-mono tabular-nums text-xs sm:text-[13px] font-semibold text-[#111315] placeholder:text-neutral-300 bg-transparent focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#111315]"
+                                          />
+                                        )}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                );
+                              })}
+
+                              <tr className={`bg-[#111315] text-white font-sheet italic font-bold tracking-wider uppercase ${isPrintClone ? 'text-[10px]' : 'text-xs'}`}>
+                                <td className={`border-r border-neutral-700 font-sans not-italic font-normal text-neutral-400 ${isPrintClone ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[10px]'}`}>
+                                  {rowCount === 1 ? 'SEMANA 1-4' : ''}
+                                </td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>SERIES</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>REPS</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>PAUSA</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>{metricHeader}</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 1</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 2</td>
+                                <td className={`text-center border-r border-neutral-700 ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 3</td>
+                                <td className={`text-center ${isPrintClone ? 'py-0.5' : 'py-1'}`}>Kg 4</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Right-side vertical colored block stripe with white italic index number */}
+                      <div
+                        className={`${isPrintClone ? 'flex w-8' : 'hidden sm:flex w-10'} shrink-0 items-center justify-center border-l border-neutral-800`}
+                        style={{ backgroundColor: block.colorHex }}
+                        aria-hidden="true"
+                      >
+                        <span className={`font-sheet italic font-extrabold text-white tracking-wider ${isPrintClone ? 'text-sm' : 'text-base'}`}>
+                          {firstEx.code}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
             <div className="border-t border-l border-neutral-800">
               {block.exercises.map((ex, exIndex) => {
                 const metricHeader = ex.metricHeader || 'RIR*';
                 const rowCount = ex.weeks.length;
+                const linkedList = ex.linkedExercises || [];
                 const savedBestKg = weightLogs
                   .filter((l) => l.exerciseKey === ex.id)
                   .flatMap((l) => [l.kg1, l.kg2, l.kg3, l.kg4])
@@ -253,7 +490,54 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
 
                         <div className={`flex-1 flex items-center justify-between gap-3 ${isPrintClone ? 'px-2.5 py-1.5' : 'px-3 py-2.5'}`}>
                           <div className="flex-1 text-center">
-                            {isPrintClone ? (
+                            {linkedList.length > 0 ? (
+                              <div className={`flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 ${isPrintClone ? 'text-[12.5px]' : 'text-sm sm:text-[15px]'}`}>
+                                {isPrintClone ? (
+                                  <span className="font-sans italic font-bold text-[#111315] leading-tight">
+                                    - {ex.name}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenExercise(ex, day.dayCode, block.colorHex)}
+                                    className="font-sans italic font-bold text-[#111315] hover:underline decoration-1 underline-offset-2 leading-snug"
+                                  >
+                                    - {ex.name}
+                                  </button>
+                                )}
+                                {linkedList.map((lnk) => (
+                                  <span
+                                    key={lnk.id}
+                                    className="inline-flex items-center gap-1 font-sans italic font-bold text-[#111315] leading-tight"
+                                  >
+                                    <span>
+                                      - {lnk.name}
+                                      {lnk.dose ? ` ${lnk.dose}` : ''}
+                                    </span>
+                                    {!isPrintClone && lnk.youtubeVideoId && onPreviewVideo && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onPreviewVideo({
+                                            title: lnk.name,
+                                            category: ex.categoryLabel,
+                                            youtubeVideoId: lnk.youtubeVideoId,
+                                            youtubeSearchQuery: lnk.youtubeSearchQuery,
+                                            cue: lnk.coachCue,
+                                            steps: lnk.steps,
+                                          })
+                                        }
+                                        title={`Ver video de ${lnk.name}`}
+                                        aria-label={`Ver video de ${lnk.name}`}
+                                        className="no-print inline-flex items-center justify-center w-5 h-5 rounded border border-neutral-300 bg-white text-[#005cf8] hover:border-[#005cf8]"
+                                      >
+                                        <Play className="w-2.5 h-2.5 fill-current" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : isPrintClone ? (
                               <span className="font-sans italic font-bold text-[13px] text-[#111315] text-center leading-tight block">
                                 {ex.name}
                               </span>
@@ -421,6 +705,7 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
                 );
               })}
             </div>
+            )}
           </section>
         ))}
       </div>
@@ -462,6 +747,7 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
   weightLogs,
   onSaveWeightRow,
   onOpenExercise,
+  onPreviewVideo,
   onTriggerPrint,
   savingKey,
 }) => {
@@ -671,6 +957,126 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
             </div>
 
             {/* Exercises Stack with Continuous Colored Vertical Line & Week Checkmarks */}
+            {isListModeBlock(block) ? (
+              <div className="relative pl-7 sm:pl-8">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-[11px] top-4 bottom-4 w-[2px] rounded-full opacity-85"
+                  style={{ backgroundColor: block.colorHex }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute left-[6px] top-5 w-3 h-3 rounded-full border-2 border-[#F6F7F8] shadow-xs"
+                  style={{ backgroundColor: block.colorHex }}
+                />
+                <div className="bg-white border border-neutral-200 rounded-xl shadow-sm overflow-hidden divide-y divide-neutral-200/80">
+                  {block.exercises.map((ex) => {
+                    const hasVideo = Boolean(ex.youtubeVideoId);
+                    const openAuxVideo = () => {
+                      if (!hasVideo) return;
+                      if (onPreviewVideo) {
+                        onPreviewVideo({
+                          title: ex.name,
+                          category: ex.categoryLabel || 'Auxiliar',
+                          youtubeVideoId: ex.youtubeVideoId,
+                          youtubeSearchQuery: ex.youtubeSearchQuery,
+                          cue: ex.coachCue,
+                          steps: ex.steps,
+                        });
+                      } else {
+                        onOpenExercise(ex, day.dayCode, block.colorHex);
+                      }
+                    };
+
+                    return (
+                      <div
+                        key={ex.id}
+                        className="px-4 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                            {hasVideo ? (
+                              <button
+                                type="button"
+                                onClick={openAuxVideo}
+                                className="text-left text-sm sm:text-[15px] font-semibold text-[#111315] hover:text-[#005cf8] transition-colors leading-snug"
+                              >
+                                {ex.name}
+                              </button>
+                            ) : (
+                              <span className="text-sm sm:text-[15px] font-semibold text-[#111315] leading-snug">
+                                {ex.name}
+                              </span>
+                            )}
+                            {(ex.linkedExercises || []).map((lnk) => (
+                              <span
+                                key={lnk.id}
+                                className="inline-flex items-center gap-1 text-xs sm:text-[13px] italic font-medium text-neutral-700"
+                              >
+                                <span>
+                                  - {lnk.name}
+                                  {lnk.dose ? ` ${lnk.dose}` : ''}
+                                </span>
+                                {lnk.youtubeVideoId && onPreviewVideo && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onPreviewVideo({
+                                        title: lnk.name,
+                                        category: ex.categoryLabel,
+                                        youtubeVideoId: lnk.youtubeVideoId,
+                                        youtubeSearchQuery: lnk.youtubeSearchQuery,
+                                        cue: lnk.coachCue,
+                                        steps: lnk.steps,
+                                      })
+                                    }
+                                    aria-label={`Ver video de ${lnk.name}`}
+                                    title={`Ver video de ${lnk.name}`}
+                                    className="inline-flex items-center justify-center w-6 h-6 rounded border border-neutral-200 bg-[#FAFAFA] hover:border-[#005cf8] hover:bg-[#EEF4FF] transition-colors"
+                                  >
+                                    <Play
+                                      className="w-3 h-3 fill-current"
+                                      style={{ color: block.colorHex }}
+                                    />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                          {ex.coachCue && (
+                            <p className="mt-0.5 text-xs italic text-neutral-500 leading-snug">
+                              {ex.coachCue}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          {ex.dose && (
+                            <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-[#111315] whitespace-nowrap">
+                              {ex.dose}
+                            </span>
+                          )}
+                          {hasVideo && (
+                            <button
+                              type="button"
+                              onClick={openAuxVideo}
+                              aria-label={`Ver video de ${ex.name}`}
+                              title="Ver video"
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-neutral-200 bg-[#FAFAFA] hover:border-[#005cf8] hover:bg-[#EEF4FF] transition-colors shrink-0"
+                            >
+                              <Play
+                                className="w-3.5 h-3.5 fill-current"
+                                style={{ color: block.colorHex }}
+                              />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
             <div className="relative pl-7 sm:pl-8 space-y-3.5">
               <span
                 aria-hidden="true"
@@ -692,6 +1098,7 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
                     ? ex.weeks
                     : ex.weeks.filter((w) => w.weekLabel === selectedWeek);
                 const weeksToRender = visibleWeeks.length > 0 ? visibleWeeks : ex.weeks;
+                const linkedList = ex.linkedExercises || [];
 
                 const savedBestKg = weightLogs
                   .filter((l) => l.exerciseKey === ex.id)
@@ -753,8 +1160,72 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
                           >
                             {ex.name}
                           </button>
+
+                          {linkedList.length > 0 && (
+                            <div className="mt-1.5 pt-1.5 border-t border-neutral-200/80 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+                              {linkedList.map((lnk) => (
+                                <span
+                                  key={lnk.id}
+                                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#111315]"
+                                >
+                                  <span className="text-neutral-400 font-normal" aria-hidden="true">
+                                    +
+                                  </span>
+                                  {lnk.youtubeVideoId && onPreviewVideo ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onPreviewVideo({
+                                          title: lnk.name,
+                                          category: ex.categoryLabel,
+                                          youtubeVideoId: lnk.youtubeVideoId,
+                                          youtubeSearchQuery: lnk.youtubeSearchQuery,
+                                          cue: lnk.coachCue,
+                                          steps: lnk.steps,
+                                        })
+                                      }
+                                      className="hover:text-[#005cf8] transition-colors"
+                                    >
+                                      {lnk.name}
+                                    </button>
+                                  ) : (
+                                    <span>{lnk.name}</span>
+                                  )}
+                                  {lnk.dose && (
+                                    <span className="font-mono tabular-nums text-xs font-bold text-neutral-600">
+                                      {lnk.dose}
+                                    </span>
+                                  )}
+                                  {lnk.youtubeVideoId && onPreviewVideo && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onPreviewVideo({
+                                          title: lnk.name,
+                                          category: ex.categoryLabel,
+                                          youtubeVideoId: lnk.youtubeVideoId,
+                                          youtubeSearchQuery: lnk.youtubeSearchQuery,
+                                          cue: lnk.coachCue,
+                                          steps: lnk.steps,
+                                        })
+                                      }
+                                      aria-label={`Ver video de ${lnk.name}`}
+                                      title={`Ver video de ${lnk.name}`}
+                                      className="inline-flex items-center justify-center w-6 h-6 rounded border border-neutral-200 bg-[#FAFAFA] hover:border-[#005cf8] hover:bg-[#EEF4FF] transition-colors shrink-0"
+                                    >
+                                      <Play
+                                        className="w-2.5 h-2.5 fill-current"
+                                        style={{ color: block.colorHex }}
+                                      />
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
                           {ex.coachCue && (
-                            <p className="mt-0.5 text-center text-xs sm:text-[13px] italic text-neutral-500 leading-relaxed max-w-2xl mx-auto">
+                            <p className="mt-1 text-center text-xs sm:text-[13px] italic text-neutral-500 leading-relaxed max-w-2xl mx-auto">
                               {ex.coachCue}
                             </p>
                           )}
@@ -894,6 +1365,7 @@ const InteractiveDayView: React.FC<InteractiveDayViewProps> = ({
                 );
               })}
             </div>
+            )}
           </section>
         ))}
       </div>
@@ -943,6 +1415,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<PreviewVideoState | null>(null);
 
   useEffect(() => {
     setSessionChecks(loadSessionChecks(client.dni));
@@ -1049,6 +1522,7 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
                 weightLogs={weightLogs}
                 onSaveWeightRow={onSaveWeightRow}
                 onOpenExercise={onOpenExercise}
+                onPreviewVideo={setPreviewVideo}
                 onTriggerPrint={onTriggerPrint}
                 savingKey={savingKey}
                 lastSavedKey={lastSavedKey}
@@ -1286,6 +1760,18 @@ export const RoutineSheet: React.FC<RoutineSheetProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {previewVideo && (
+        <VideoPreviewModal
+          title={previewVideo.title}
+          category={previewVideo.category}
+          youtubeVideoId={previewVideo.youtubeVideoId}
+          youtubeSearchQuery={previewVideo.youtubeSearchQuery}
+          cue={previewVideo.cue}
+          steps={previewVideo.steps}
+          onClose={() => setPreviewVideo(null)}
+        />
       )}
     </div>
   );

@@ -23,11 +23,23 @@ export interface WeekPrescription {
   rirOrPct: string; // "2", "-", "80%"
 }
 
+export interface LinkedExerciseRef {
+  id: string;
+  name: string;
+  dose?: string; // e.g. "3x10", "20\"", "30x30"
+  youtubeVideoId?: string;
+  youtubeTitle?: string;
+  youtubeSearchQuery?: string;
+  coachCue?: string;
+  steps?: string[];
+}
+
 export interface ExerciseItem {
   id: string; // e.g. "ex_hip_thrust"
   code: string; // "01", "02", "03"
   categoryLabel: string; // "Fuerza base", "Complementario", "Auxiliar plyo"
   name: string;
+  dose?: string; // Used in B3 / list mode, e.g. "3x10", "20\"", "30x30"
   coachCue?: string;
   metricHeader: 'RIR*' | '%' | 'INT.';
   visualId: VisualTechniqueId;
@@ -39,6 +51,7 @@ export interface ExerciseItem {
   steps: string[];
   commonMistakes: string[];
   weeks: WeekPrescription[];
+  linkedExercises?: LinkedExerciseRef[];
 }
 
 export interface RoutineBlock {
@@ -46,6 +59,7 @@ export interface RoutineBlock {
   code: BlockColorKey;
   label: string; // "B1", "B2", "B3"
   colorHex: string; // "#C2184C", "#4E744B", "#356299"
+  layoutMode?: 'table' | 'list';
   exercises: ExerciseItem[];
 }
 

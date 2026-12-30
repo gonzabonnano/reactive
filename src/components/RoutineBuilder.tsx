@@ -11,11 +11,14 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Link2,
+  List,
   Play,
   Plus,
   Printer,
   Save,
   Search,
+  Table2,
   Trash2,
   UserPlus,
   X,
@@ -38,6 +41,7 @@ import {
   CatalogExercise,
   ClientProfile,
   ExerciseItem,
+  LinkedExerciseRef,
   PlanCoverSheet,
   PrepExerciseRef,
   RoutineBlock,
@@ -134,9 +138,16 @@ function renumberDayExercises(day: RoutineDay): RoutineDay {
   };
 }
 
+function isListModeBlock(block: RoutineBlock): boolean {
+  if (block.layoutMode === 'list') return true;
+  if (block.layoutMode === 'table') return false;
+  return block.code === 'B3';
+}
+
 type PickerContext =
   | { type: 'add-to-block'; blockId: string }
   | { type: 'replace-in-block'; blockId: string; exId: string }
+  | { type: 'link-to-exercise'; blockId: string; exId: string }
   | { type: 'add-prep-mobility' }
   | { type: 'add-prep-activator' };
 
@@ -518,11 +529,12 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     const targetRank = blockOrder.indexOf(blockCode);
 
     updateActiveDay((day) => {
-      const newBlock = {
+      const newBlock: RoutineBlock = {
         id: `blk_${day.dayCode}_${blockCode}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         code: blockCode,
         label: blockCode,
         colorHex: BLOCK_COLORS[blockCode],
+        layoutMode: blockCode === 'B3' ? 'list' : 'table',
         exercises: [],
       };
 
@@ -615,6 +627,38 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       return;
     }
 
+    if (pickerCtx.type === 'link-to-exercise') {
+      const linked: LinkedExerciseRef = {
+        id: `lnk_${cat.id}_${Date.now().toString().slice(-4)}`,
+        name: cat.name,
+        dose: '',
+        youtubeVideoId: cat.youtubeVideoId,
+        youtubeTitle: cat.youtubeTitle,
+        youtubeSearchQuery: cat.youtubeSearchQuery,
+        coachCue: cat.defaultCoachCue,
+        steps: [...cat.steps],
+      };
+      updateActiveDay((day) => ({
+        ...day,
+        blocks: day.blocks.map((b) =>
+          b.id !== pickerCtx.blockId
+            ? b
+            : {
+                ...b,
+                exercises: b.exercises.map((ex) =>
+                  ex.id !== pickerCtx.exId
+                    ? ex
+                    : {
+                        ...ex,
+                        linkedExercises: [...(ex.linkedExercises || []), linked],
+                      },
+                ),
+              },
+        ),
+      }));
+      return;
+    }
+
     if (pickerCtx.type === 'add-prep-mobility' && coverDraft) {
       const nextNum = coverDraft.prepMobilityItems.length + 1;
       const label = `${nextNum}- ${cat.name}`;
@@ -675,6 +719,116 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
       nextBlocks[targetIdx] = tmp;
       return renumberDayExercises({ ...day, blocks: nextBlocks });
     });
+  };
+
+  const addManualExerciseToBlock = (blockId: string) => {
+    updateActiveDay((day) => {
+      const manualEx: ExerciseItem = {
+        id: `ex_manual_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        code: '01',
+        categoryLabel: 'Auxiliar',
+        name: '',
+        dose: '',
+        coachCue: '',
+        metricHeader: 'RIR*',
+        visualId: 'squat',
+        targetMuscles: [],
+        steps: [],
+        commonMistakes: [],
+        weeks: DEFAULT_WEEKS.map((w) => ({ ...w })),
+      };
+      return renumberDayExercises({
+        ...day,
+        blocks: day.blocks.map((b) =>
+          b.id === blockId ? { ...b, exercises: [...b.exercises, manualEx] } : b,
+        ),
+      });
+    });
+  };
+
+  const addManualLinkedExercise = (blockId: string, exId: string) => {
+    const manualLinked: LinkedExerciseRef = {
+      id: `lnk_manual_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: '',
+      dose: '',
+    };
+    updateActiveDay((day) => ({
+      ...day,
+      blocks: day.blocks.map((b) =>
+        b.id !== blockId
+          ? b
+          : {
+              ...b,
+              exercises: b.exercises.map((ex) =>
+                ex.id !== exId
+                  ? ex
+                  : {
+                      ...ex,
+                      linkedExercises: [...(ex.linkedExercises || []), manualLinked],
+                    },
+              ),
+            },
+      ),
+    }));
+  };
+
+  const updateLinkedExercise = (
+    blockId: string,
+    exId: string,
+    linkedId: string,
+    patch: Partial<LinkedExerciseRef>,
+  ) => {
+    updateActiveDay((day) => ({
+      ...day,
+      blocks: day.blocks.map((b) =>
+        b.id !== blockId
+          ? b
+          : {
+              ...b,
+              exercises: b.exercises.map((ex) =>
+                ex.id !== exId
+                  ? ex
+                  : {
+                      ...ex,
+                      linkedExercises: (ex.linkedExercises || []).map((l) =>
+                        l.id === linkedId ? { ...l, ...patch } : l,
+                      ),
+                    },
+              ),
+            },
+      ),
+    }));
+  };
+
+  const removeLinkedExercise = (blockId: string, exId: string, linkedId: string) => {
+    updateActiveDay((day) => ({
+      ...day,
+      blocks: day.blocks.map((b) =>
+        b.id !== blockId
+          ? b
+          : {
+              ...b,
+              exercises: b.exercises.map((ex) =>
+                ex.id !== exId
+                  ? ex
+                  : {
+                      ...ex,
+                      linkedExercises: (ex.linkedExercises || []).filter((l) => l.id !== linkedId),
+                    },
+              ),
+            },
+      ),
+    }));
+  };
+
+  const toggleBlockLayoutMode = (block: RoutineBlock) => {
+    const nextMode: 'table' | 'list' = isListModeBlock(block) ? 'table' : 'list';
+    updateActiveDay((day) => ({
+      ...day,
+      blocks: day.blocks.map((b) =>
+        b.id === block.id ? { ...b, layoutMode: nextMode } : b,
+      ),
+    }));
   };
 
   const updateExerciseField = (
@@ -1611,6 +1765,28 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                       )}
                       <button
                         type="button"
+                        onClick={() => toggleBlockLayoutMode(block)}
+                        title={
+                          isListModeBlock(block)
+                            ? 'Cambiar a modo tabla (4 semanas)'
+                            : 'Cambiar a modo lista (como B3 / Movilidad)'
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 bg-white/15 border border-white/30 text-white text-[11px] font-semibold hover:bg-white/25 whitespace-nowrap"
+                      >
+                        {isListModeBlock(block) ? (
+                          <>
+                            <Table2 className="w-3 h-3" />
+                            Tabla
+                          </>
+                        ) : (
+                          <>
+                            <List className="w-3 h-3" />
+                            Lista
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setPickerCtx({ type: 'add-to-block', blockId: block.id })}
                         className="inline-flex items-center gap-1 px-2.5 py-1 bg-white text-[#111315] text-xs font-semibold hover:bg-neutral-100"
                       >
@@ -1635,292 +1811,538 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                     </div>
                   </div>
 
-                  <div className="divide-y divide-neutral-200">
-                    {block.exercises.length === 0 && (
-                      <p className="p-5 text-xs text-neutral-500 text-center">
-                        Tocá &ldquo;Elegir del catálogo&rdquo; para buscar por categoría y ver el video antes de agregar.
-                      </p>
-                    )}
+                  {isListModeBlock(block) ? (
+                    <div className="bg-[#EBEEF2] p-3.5 space-y-2.5">
+                      {block.exercises.length === 0 && (
+                        <p className="p-4 bg-white border border-dashed border-neutral-300 text-xs text-neutral-500 text-center">
+                          Agregá de 2 a 4 ejercicios auxiliares desde el catálogo o en forma manual (ej: Bici 30x30).
+                        </p>
+                      )}
 
-                    {block.exercises.map((ex, exIdx) => (
-                      <div key={ex.id} className="p-4 space-y-3">
-                        <div className="flex items-center justify-between gap-2 pb-1 border-b border-neutral-100">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="font-sheet italic text-xs font-bold px-2 py-0.5 text-white tabular-nums"
-                              style={{ backgroundColor: block.colorHex }}
-                            >
-                              {ex.code || String(exIdx + 1).padStart(2, '0')}
-                            </span>
-                            <span className="text-[11px] text-neutral-500 font-medium">
-                              Posición {exIdx + 1} de {block.exercises.length}
-                            </span>
-                          </div>
+                      {block.exercises.map((ex, exIdx) => (
+                        <div
+                          key={ex.id}
+                          className="bg-white border border-neutral-300 px-3 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2"
+                        >
+                          <span
+                            className="font-sheet italic text-xs font-bold px-2 py-0.5 text-white tabular-nums shrink-0"
+                            style={{ backgroundColor: block.colorHex }}
+                          >
+                            {ex.code || String(exIdx + 1).padStart(2, '0')}
+                          </span>
+
+                          <input
+                            type="text"
+                            value={ex.name}
+                            onChange={(e) =>
+                              updateExerciseField(block.id, ex.id, { name: e.target.value })
+                            }
+                            placeholder="Ej: Vuelos laterales o Bici"
+                            className="flex-1 min-w-[160px] h-9 px-2.5 border border-neutral-300 text-xs font-semibold text-[#111315]"
+                          />
+
+                          <input
+                            type="text"
+                            value={ex.dose || ''}
+                            onChange={(e) =>
+                              updateExerciseField(block.id, ex.id, { dose: e.target.value })
+                            }
+                            placeholder='Ej: 3x10, 20", 30x30'
+                            className="w-28 h-9 px-2 border border-neutral-300 text-xs font-mono text-center text-[#111315] shrink-0"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewVideo({
+                                title: ex.name || 'Ejercicio auxiliar',
+                                category: ex.categoryLabel,
+                                youtubeVideoId: ex.youtubeVideoId,
+                                youtubeSearchQuery: ex.youtubeSearchQuery,
+                                cue: ex.coachCue,
+                                steps: ex.steps,
+                              })
+                            }
+                            title={ex.youtubeVideoId ? 'Ver video' : 'Sin video fijo (buscar en YouTube)'}
+                            className={`inline-flex items-center justify-center w-9 h-9 border shrink-0 transition-colors ${
+                              ex.youtubeVideoId
+                                ? 'border-[#005cf8]/50 bg-[#EEF4FF] text-[#005cf8] hover:border-[#005cf8]'
+                                : 'border-neutral-300 bg-white text-neutral-400 hover:text-neutral-700'
+                            }`}
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPickerCtx({
+                                type: 'replace-in-block',
+                                blockId: block.id,
+                                exId: ex.id,
+                              })
+                            }
+                            title="Reemplazar desde catálogo"
+                            className="inline-flex items-center justify-center w-9 h-9 border border-neutral-300 bg-white text-neutral-600 hover:border-[#111315] hover:text-[#111315] shrink-0"
+                          >
+                            <Search className="w-3.5 h-3.5" />
+                          </button>
+
                           {block.exercises.length > 1 && (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5 shrink-0">
                               <button
                                 type="button"
                                 disabled={exIdx === 0}
                                 onClick={() => moveExerciseInBlock(block.id, exIdx, 'up')}
                                 aria-label={`Subir ${ex.name}`}
-                                title="Mover arriba"
-                                className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                                className="p-1.5 border border-neutral-300 bg-white text-neutral-600 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-30"
                               >
                                 <ArrowUp className="w-3 h-3" />
-                                Subir
                               </button>
                               <button
                                 type="button"
                                 disabled={exIdx === block.exercises.length - 1}
                                 onClick={() => moveExerciseInBlock(block.id, exIdx, 'down')}
                                 aria-label={`Bajar ${ex.name}`}
-                                title="Mover abajo"
-                                className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                                className="p-1.5 border border-neutral-300 bg-white text-neutral-600 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-30"
                               >
                                 <ArrowDown className="w-3 h-3" />
-                                Bajar
                               </button>
                             </div>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateActiveDay((d) =>
+                                renumberDayExercises({
+                                  ...d,
+                                  blocks: d.blocks.map((b) =>
+                                    b.id === block.id
+                                      ? {
+                                          ...b,
+                                          exercises: b.exercises.filter((item) => item.id !== ex.id),
+                                        }
+                                      : b,
+                                  ),
+                                }),
+                              )
+                            }
+                            aria-label="Quitar ejercicio"
+                            className="p-1.5 text-neutral-400 hover:text-[#B91C1C] shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
+                      ))}
 
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                          <div className="lg:col-span-2">
-                            <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
-                              Bloque / Tipo
-                            </label>
-                            <input
-                              type="text"
-                              value={ex.categoryLabel}
-                              onChange={(e) =>
-                                updateExerciseField(block.id, ex.id, {
-                                  categoryLabel: e.target.value,
-                                })
-                              }
-                              className="w-full h-9 px-2.5 border border-neutral-300 text-xs"
-                            />
-                          </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setPickerCtx({ type: 'add-to-block', blockId: block.id })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-neutral-300 text-xs font-semibold text-[#005cf8] hover:border-[#005cf8]"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Sumar del catálogo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addManualExerciseToBlock(block.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-neutral-300 text-xs font-semibold text-neutral-700 hover:border-[#111315]"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Línea manual (ej: Bici 30x30)
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-[#EBEEF2] p-3.5 space-y-4">
+                      {block.exercises.length === 0 && (
+                        <p className="p-5 bg-white border border-dashed border-neutral-300 text-xs text-neutral-500 text-center">
+                          Tocá &ldquo;Elegir del catálogo&rdquo; para buscar por categoría y ver el video antes de agregar.
+                        </p>
+                      )}
 
-                          <div className="lg:col-span-6">
-                            <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
-                              Ejercicio (con vista previa de video)
-                            </label>
+                      {block.exercises.map((ex, exIdx) => (
+                        <div
+                          key={ex.id}
+                          className="bg-white border-2 border-neutral-400 shadow-xs p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-neutral-200">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="font-sheet italic text-xs font-bold px-2 py-0.5 text-white tabular-nums"
+                                style={{ backgroundColor: block.colorHex }}
+                              >
+                                {ex.code || String(exIdx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="text-[11px] text-neutral-600 font-semibold">
+                                Ejercicio {exIdx + 1} de {block.exercises.length}
+                              </span>
+                            </div>
+
                             <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={ex.name}
-                                onChange={(e) =>
-                                  updateExerciseField(block.id, ex.id, { name: e.target.value })
-                                }
-                                className="flex-1 h-9 px-2.5 border border-neutral-300 text-xs font-bold italic text-[#111315]"
-                              />
+                              {block.exercises.length > 1 && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={exIdx === 0}
+                                    onClick={() => moveExerciseInBlock(block.id, exIdx, 'up')}
+                                    aria-label={`Subir ${ex.name}`}
+                                    title="Mover arriba"
+                                    className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                    Subir
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={exIdx === block.exercises.length - 1}
+                                    onClick={() => moveExerciseInBlock(block.id, exIdx, 'down')}
+                                    aria-label={`Bajar ${ex.name}`}
+                                    title="Mover abajo"
+                                    className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                    Bajar
+                                  </button>
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setPreviewVideo({
-                                    title: ex.name,
-                                    category: ex.categoryLabel,
-                                    youtubeVideoId: ex.youtubeVideoId,
-                                    youtubeSearchQuery: ex.youtubeSearchQuery,
-                                    cue: ex.coachCue,
-                                    steps: ex.steps,
-                                  })
+                                  updateActiveDay((d) =>
+                                    renumberDayExercises({
+                                      ...d,
+                                      blocks: d.blocks.map((b) =>
+                                        b.id === block.id
+                                          ? {
+                                              ...b,
+                                              exercises: b.exercises.filter(
+                                                (item) => item.id !== ex.id,
+                                              ),
+                                            }
+                                          : b,
+                                      ),
+                                    }),
+                                  )
                                 }
-                                title="Ver video rápido"
-                                className="inline-flex items-center gap-1 h-9 px-2.5 border border-neutral-300 text-xs font-semibold text-[#005cf8] hover:border-[#005cf8] whitespace-nowrap"
+                                className="p-1.5 text-neutral-400 hover:text-[#B91C1C]"
+                                aria-label="Quitar ejercicio"
+                                title="Quitar ejercicio"
                               >
-                                <Play className="w-3 h-3 fill-current" />
-                                Video
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPickerCtx({
-                                    type: 'replace-in-block',
-                                    blockId: block.id,
-                                    exId: ex.id,
-                                  })
-                                }
-                                title="Cambiar desde catálogo"
-                                className="inline-flex items-center gap-1 h-9 px-2.5 bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-neutral-800 whitespace-nowrap"
-                              >
-                                <Search className="w-3 h-3" />
-                                Cambiar
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           </div>
 
-                          <div className="lg:col-span-3">
-                            <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
-                              Columna intensidad
-                            </label>
-                            <select
-                              value={ex.metricHeader}
-                              onChange={(e) =>
-                                updateExerciseField(block.id, ex.id, {
-                                  metricHeader: e.target.value as 'RIR*' | '%' | 'INT.',
-                                })
-                              }
-                              className="w-full h-9 px-2.5 border border-neutral-300 text-xs bg-white"
-                            >
-                              <option value="RIR*">RIR*</option>
-                              <option value="%">%</option>
-                              <option value="INT.">INT.</option>
-                            </select>
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                            <div className="lg:col-span-3">
+                              <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
+                                Bloque / Tipo
+                              </label>
+                              <input
+                                type="text"
+                                value={ex.categoryLabel}
+                                onChange={(e) =>
+                                  updateExerciseField(block.id, ex.id, {
+                                    categoryLabel: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 px-2.5 border border-neutral-300 text-xs"
+                              />
+                            </div>
+
+                            <div className="lg:col-span-9">
+                              <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
+                                Ejercicio principal (con vista previa de video)
+                              </label>
+                              <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={ex.name}
+                                  onChange={(e) =>
+                                    updateExerciseField(block.id, ex.id, { name: e.target.value })
+                                  }
+                                  className="flex-1 min-w-[160px] h-9 px-2.5 border border-neutral-300 text-xs font-bold italic text-[#111315]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewVideo({
+                                      title: ex.name,
+                                      category: ex.categoryLabel,
+                                      youtubeVideoId: ex.youtubeVideoId,
+                                      youtubeSearchQuery: ex.youtubeSearchQuery,
+                                      cue: ex.coachCue,
+                                      steps: ex.steps,
+                                    })
+                                  }
+                                  title="Ver video rápido"
+                                  className="inline-flex items-center gap-1 h-9 px-2.5 border border-neutral-300 text-xs font-semibold text-[#005cf8] hover:border-[#005cf8] whitespace-nowrap"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  Video
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPickerCtx({
+                                      type: 'replace-in-block',
+                                      blockId: block.id,
+                                      exId: ex.id,
+                                    })
+                                  }
+                                  title="Cambiar desde catálogo"
+                                  className="inline-flex items-center gap-1 h-9 px-2.5 bg-[#0A0A0C] text-white text-xs font-semibold hover:bg-neutral-800 whitespace-nowrap"
+                                >
+                                  <Search className="w-3 h-3" />
+                                  Cambiar
+                                </button>
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="lg:col-span-1 flex lg:justify-end pt-5">
+                          {/* Linked / paired exercises in the same slot (e.g. circuit / supersets) */}
+                          <div className="space-y-2 bg-[#F8FAFC] border border-neutral-200 p-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-600">
+                                <Link2 className="w-3 h-3 text-[#005cf8]" />
+                                Ejercicios enlazados en este casillero ({ex.linkedExercises?.length || 0})
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPickerCtx({
+                                      type: 'link-to-exercise',
+                                      blockId: block.id,
+                                      exId: ex.id,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 border border-[#005cf8]/50 bg-white text-[11px] font-semibold text-[#005cf8] hover:border-[#005cf8]"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  Enlazar del catálogo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => addManualLinkedExercise(block.id, ex.id)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#111315]"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  Manual
+                                </button>
+                              </div>
+                            </div>
+
+                            {(ex.linkedExercises || []).length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                {(ex.linkedExercises || []).map((lnk) => (
+                                  <div
+                                    key={lnk.id}
+                                    className="flex flex-wrap sm:flex-nowrap items-center gap-1.5"
+                                  >
+                                    <span className="text-xs font-bold text-[#005cf8] px-1 shrink-0">
+                                      —
+                                    </span>
+                                    <input
+                                      type="text"
+                                      value={lnk.name}
+                                      onChange={(e) =>
+                                        updateLinkedExercise(block.id, ex.id, lnk.id, {
+                                          name: e.target.value,
+                                        })
+                                      }
+                                      placeholder="Ej: Martillo desde inclinada"
+                                      className="flex-1 min-w-[140px] h-8 px-2 border border-neutral-300 bg-white text-xs italic font-semibold text-[#111315]"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={lnk.dose || ''}
+                                      onChange={(e) =>
+                                        updateLinkedExercise(block.id, ex.id, lnk.id, {
+                                          dose: e.target.value,
+                                        })
+                                      }
+                                      placeholder="Opc: 3x10"
+                                      className="w-20 h-8 px-1.5 border border-neutral-300 bg-white text-[11px] font-mono text-center"
+                                    />
+                                    {lnk.youtubeVideoId && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewVideo({
+                                            title: lnk.name,
+                                            category: ex.categoryLabel,
+                                            youtubeVideoId: lnk.youtubeVideoId,
+                                            youtubeSearchQuery: lnk.youtubeSearchQuery,
+                                            cue: lnk.coachCue,
+                                            steps: lnk.steps,
+                                          })
+                                        }
+                                        title={`Ver video de ${lnk.name}`}
+                                        className="inline-flex items-center justify-center w-8 h-8 border border-[#005cf8]/50 bg-[#EEF4FF] text-[#005cf8] hover:border-[#005cf8] shrink-0"
+                                      >
+                                        <Play className="w-3 h-3 fill-current" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => removeLinkedExercise(block.id, ex.id, lnk.id)}
+                                      aria-label={`Quitar ${lnk.name}`}
+                                      className="p-1.5 text-neutral-400 hover:text-[#B91C1C] shrink-0"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
+                              Nota / indicación debajo del ejercicio
+                            </label>
+                            <input
+                              type="text"
+                              value={ex.coachCue || ''}
+                              onChange={(e) =>
+                                updateExerciseField(block.id, ex.id, { coachCue: e.target.value })
+                              }
+                              placeholder="Ej: podemos probar apretar en el top (de a poco)"
+                              className="w-full h-9 px-2.5 border border-neutral-300 text-xs italic text-neutral-700"
+                            />
+                          </div>
+
+                          <div className="overflow-x-auto border border-neutral-200">
+                            <table className="w-full text-xs border-collapse min-w-[460px]">
+                              <thead>
+                                <tr className="bg-[#111315] text-white font-sheet italic uppercase tracking-wider">
+                                  <th className="py-1.5 px-2.5 text-left">Semana</th>
+                                  <th className="py-1.5 px-2 text-center">Series</th>
+                                  <th className="py-1.5 px-2 text-center">Repes</th>
+                                  <th className="py-1.5 px-2 text-center">Descanso</th>
+                                  <th className="py-1 px-1.5 text-center w-24">
+                                    <select
+                                      aria-label="Tipo de métrica de intensidad"
+                                      value={ex.metricHeader || 'RIR*'}
+                                      onChange={(e) =>
+                                        updateExerciseField(block.id, ex.id, {
+                                          metricHeader: e.target.value as 'RIR*' | '%' | 'INT.',
+                                        })
+                                      }
+                                      className="h-6 px-1.5 bg-[#22262E] border border-white/25 text-white text-[11px] font-sheet italic uppercase tracking-wider cursor-pointer focus:outline-none focus:border-[#6EA8FF]"
+                                    >
+                                      <option value="RIR*">RIR*</option>
+                                      <option value="%">%</option>
+                                      <option value="INT.">INT.</option>
+                                    </select>
+                                  </th>
+                                  <th className="py-1.5 px-2 w-10" />
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-neutral-200">
+                                {ex.weeks.map((w, wIdx) => (
+                                  <tr key={wIdx}>
+                                    <td className="p-1">
+                                      <input
+                                        type="text"
+                                        value={w.weekLabel}
+                                        onChange={(e) =>
+                                          updateWeekRow(block.id, ex.id, wIdx, {
+                                            weekLabel: e.target.value,
+                                          })
+                                        }
+                                        className="w-full h-7 px-2 border border-neutral-200 font-semibold"
+                                      />
+                                    </td>
+                                    <td className="p-1">
+                                      <input
+                                        type="text"
+                                        value={w.sets}
+                                        onChange={(e) =>
+                                          updateWeekRow(block.id, ex.id, wIdx, { sets: e.target.value })
+                                        }
+                                        className="w-full h-7 text-center border border-neutral-200 font-mono"
+                                      />
+                                    </td>
+                                    <td className="p-1">
+                                      <input
+                                        type="text"
+                                        value={w.reps}
+                                        onChange={(e) =>
+                                          updateWeekRow(block.id, ex.id, wIdx, { reps: e.target.value })
+                                        }
+                                        className="w-full h-7 text-center border border-neutral-200 font-mono"
+                                      />
+                                    </td>
+                                    <td className="p-1">
+                                      <input
+                                        type="text"
+                                        value={w.rest}
+                                        onChange={(e) =>
+                                          updateWeekRow(block.id, ex.id, wIdx, { rest: e.target.value })
+                                        }
+                                        className="w-full h-7 text-center border border-neutral-200 font-mono"
+                                      />
+                                    </td>
+                                    <td className="p-1">
+                                      <input
+                                        type="text"
+                                        value={w.rirOrPct}
+                                        onChange={(e) =>
+                                          updateWeekRow(block.id, ex.id, wIdx, {
+                                            rirOrPct: e.target.value,
+                                          })
+                                        }
+                                        className="w-full h-7 text-center border border-neutral-200 font-mono"
+                                      />
+                                    </td>
+                                    <td className="p-1 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateExerciseField(block.id, ex.id, {
+                                            weeks: ex.weeks.filter((_, i) => i !== wIdx),
+                                          })
+                                        }
+                                        className="text-neutral-400 hover:text-[#B91C1C]"
+                                        aria-label="Quitar semana"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                             <button
                               type="button"
                               onClick={() =>
-                                updateActiveDay((d) =>
-                                  renumberDayExercises({
-                                    ...d,
-                                    blocks: d.blocks.map((b) =>
-                                      b.id === block.id
-                                        ? {
-                                            ...b,
-                                            exercises: b.exercises.filter((item) => item.id !== ex.id),
-                                          }
-                                        : b,
-                                    ),
-                                  }),
-                                )
+                                updateExerciseField(block.id, ex.id, {
+                                  weeks: [
+                                    ...ex.weeks,
+                                    {
+                                      weekLabel: `SEMANA ${ex.weeks.length + 1}`,
+                                      sets: '3',
+                                      reps: '10',
+                                      rest: "1'",
+                                      rirOrPct: '2',
+                                    },
+                                  ],
+                                })
                               }
-                              className="p-2 text-neutral-400 hover:text-[#B91C1C]"
-                              aria-label="Quitar ejercicio"
+                              className="w-full py-1.5 text-[11px] font-medium text-neutral-600 hover:bg-neutral-50 border-t border-neutral-200"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              + Agregar semana
                             </button>
                           </div>
                         </div>
-
-                        <div>
-                          <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
-                            Nota / indicación debajo del ejercicio
-                          </label>
-                          <input
-                            type="text"
-                            value={ex.coachCue || ''}
-                            onChange={(e) =>
-                              updateExerciseField(block.id, ex.id, { coachCue: e.target.value })
-                            }
-                            placeholder="Ej: podemos probar apretar en el top (de a poco)"
-                            className="w-full h-9 px-2.5 border border-neutral-300 text-xs italic text-neutral-700"
-                          />
-                        </div>
-
-                        <div className="overflow-x-auto border border-neutral-200">
-                          <table className="w-full text-xs border-collapse min-w-[460px]">
-                            <thead>
-                              <tr className="bg-[#111315] text-white font-sheet italic uppercase tracking-wider">
-                                <th className="py-1.5 px-2.5 text-left">Semana</th>
-                                <th className="py-1.5 px-2 text-center">Series</th>
-                                <th className="py-1.5 px-2 text-center">Repes</th>
-                                <th className="py-1.5 px-2 text-center">Descanso</th>
-                                <th className="py-1.5 px-2 text-center">{ex.metricHeader}</th>
-                                <th className="py-1.5 px-2 w-10" />
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-neutral-200">
-                              {ex.weeks.map((w, wIdx) => (
-                                <tr key={wIdx}>
-                                  <td className="p-1">
-                                    <input
-                                      type="text"
-                                      value={w.weekLabel}
-                                      onChange={(e) =>
-                                        updateWeekRow(block.id, ex.id, wIdx, {
-                                          weekLabel: e.target.value,
-                                        })
-                                      }
-                                      className="w-full h-7 px-2 border border-neutral-200 font-semibold"
-                                    />
-                                  </td>
-                                  <td className="p-1">
-                                    <input
-                                      type="text"
-                                      value={w.sets}
-                                      onChange={(e) =>
-                                        updateWeekRow(block.id, ex.id, wIdx, { sets: e.target.value })
-                                      }
-                                      className="w-full h-7 text-center border border-neutral-200 font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-1">
-                                    <input
-                                      type="text"
-                                      value={w.reps}
-                                      onChange={(e) =>
-                                        updateWeekRow(block.id, ex.id, wIdx, { reps: e.target.value })
-                                      }
-                                      className="w-full h-7 text-center border border-neutral-200 font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-1">
-                                    <input
-                                      type="text"
-                                      value={w.rest}
-                                      onChange={(e) =>
-                                        updateWeekRow(block.id, ex.id, wIdx, { rest: e.target.value })
-                                      }
-                                      className="w-full h-7 text-center border border-neutral-200 font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-1">
-                                    <input
-                                      type="text"
-                                      value={w.rirOrPct}
-                                      onChange={(e) =>
-                                        updateWeekRow(block.id, ex.id, wIdx, {
-                                          rirOrPct: e.target.value,
-                                        })
-                                      }
-                                      className="w-full h-7 text-center border border-neutral-200 font-mono"
-                                    />
-                                  </td>
-                                  <td className="p-1 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateExerciseField(block.id, ex.id, {
-                                          weeks: ex.weeks.filter((_, i) => i !== wIdx),
-                                        })
-                                      }
-                                      className="text-neutral-400 hover:text-[#B91C1C]"
-                                      aria-label="Quitar semana"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateExerciseField(block.id, ex.id, {
-                                weeks: [
-                                  ...ex.weeks,
-                                  {
-                                    weekLabel: `SEMANA ${ex.weeks.length + 1}`,
-                                    sets: '3',
-                                    reps: '10',
-                                    rest: "1'",
-                                    rirOrPct: '2',
-                                  },
-                                ],
-                              })
-                            }
-                            className="w-full py-1.5 text-[11px] font-medium text-neutral-600 hover:bg-neutral-50 border-t border-neutral-200"
-                          >
-                            + Agregar semana
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               ))}
 
@@ -1951,6 +2373,8 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
               ? 'Elegir ejercicio de Movilidad'
               : pickerCtx.type === 'add-prep-activator'
               ? 'Elegir Activador / Conector'
+              : pickerCtx.type === 'link-to-exercise'
+              ? 'Enlazar ejercicio del catálogo'
               : 'Seleccionar ejercicio del catálogo'
           }
           catalog={catalog}
