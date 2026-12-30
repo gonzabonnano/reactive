@@ -104,6 +104,11 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
   const resetTimerRef = useRef<number | null>(null);
   const busyRef = useRef(false);
   const lastScannedRef = useRef<{ payload: string; at: number } | null>(null);
+  const modeRef = useRef<CheckInMode>(mode);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
 
   const todayIso = toLocalIsoDate(new Date());
   const dateHeading = new Intl.DateTimeFormat('es-AR', {
@@ -150,16 +155,45 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
     }
   }, []);
 
-  const scheduleAutoClear = useCallback((ms = 4800) => {
-    if (resetTimerRef.current !== null) {
-      window.clearTimeout(resetTimerRef.current);
+  const ensureVideoActive = useCallback(() => {
+    if (modeRef.current !== 'camera') return;
+    const stream = streamRef.current;
+    const video = videoRef.current;
+    const hasLiveTrack = Boolean(
+      stream && stream.getVideoTracks().some((track) => track.readyState === 'live'),
+    );
+
+    if (!hasLiveTrack) {
+      setCameraAttempt((n) => n + 1);
+      return;
     }
-    resetTimerRef.current = window.setTimeout(() => {
-      setResult(null);
-      setErrorMsg(null);
-      busyRef.current = false;
-    }, ms);
+
+    if (video && stream) {
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      if (video.paused || video.readyState < 2) {
+        void video.play().catch(() => undefined);
+      }
+    }
   }, []);
+
+  const scheduleAutoClear = useCallback(
+    (ms = 4800) => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = window.setTimeout(() => {
+        setResult(null);
+        setErrorMsg(null);
+        busyRef.current = false;
+        window.requestAnimationFrame(() => {
+          ensureVideoActive();
+        });
+      }, ms);
+    },
+    [ensureVideoActive],
+  );
 
   const dismissResultNow = useCallback(() => {
     if (resetTimerRef.current !== null) {
@@ -169,7 +203,10 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
     setResult(null);
     setErrorMsg(null);
     busyRef.current = false;
-  }, []);
+    window.requestAnimationFrame(() => {
+      ensureVideoActive();
+    });
+  }, [ensureVideoActive]);
 
   useEffect(() => {
     return () => {
@@ -266,7 +303,13 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
           if (cancelled || busyRef.current) return;
           const v = videoRef.current;
           const canvas = canvasRef.current;
-          if (!v || !canvas || v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) {
+          if (!v || !canvas) return;
+          const stream = streamRef.current;
+          if (stream && v.srcObject !== stream) {
+            v.srcObject = stream;
+            void v.play().catch(() => undefined);
+          }
+          if (v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0) {
             return;
           }
 
@@ -412,8 +455,9 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                 role="tab"
                 aria-selected={mode === 'camera'}
                 onClick={() => {
-                  dismissResultNow();
+                  modeRef.current = 'camera';
                   setMode('camera');
+                  dismissResultNow();
                 }}
                 className={`min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'camera'
@@ -429,8 +473,9 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                 role="tab"
                 aria-selected={mode === 'dni'}
                 onClick={() => {
-                  dismissResultNow();
+                  modeRef.current = 'dni';
                   setMode('dni');
+                  dismissResultNow();
                 }}
                 className={`min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'dni'
@@ -444,7 +489,7 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
             </div>
 
             {/* Confirmation / Result Card */}
-            {result ? (
+            {result && (
               <div
                 role="status"
                 aria-live="polite"
@@ -519,8 +564,18 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                   Siguiente socio
                 </button>
               </div>
-            ) : mode === 'camera' ? (
-              <div className="bg-[#111419] border border-white/10 rounded-2xl overflow-hidden shadow-xl">
+            )}
+
+            {/* Keep <video> mounted while in camera mode so MediaStream never detaches between scans */}
+            {mode === 'camera' && (
+              <div
+                aria-hidden={Boolean(result)}
+                className={`bg-[#111419] border border-white/10 rounded-2xl overflow-hidden shadow-xl ${
+                  result
+                    ? 'fixed -left-[9999px] top-0 w-[320px] opacity-0 invisible pointer-events-none'
+                    : ''
+                }`}
+              >
                 <div className="relative aspect-[4/3] sm:aspect-[16/11] bg-black flex items-center justify-center overflow-hidden">
                   <video
                     ref={videoRef}
@@ -608,8 +663,10 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                   </button>
                 </div>
               </div>
-            ) : (
-              /* Touch-friendly DNI Fallback Form & Keypad */
+            )}
+
+            {/* Touch-friendly DNI Fallback Form & Keypad */}
+            {!result && mode === 'dni' && (
               <form
                 onSubmit={handleDniFormSubmit}
                 className="bg-[#111419] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl"
