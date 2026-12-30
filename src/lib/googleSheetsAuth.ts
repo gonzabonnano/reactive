@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -17,46 +19,198 @@ const provider = new GoogleAuthProvider();
 for (const scope of SHEETS_SCOPES) {
   provider.addScope(scope);
 }
+provider.setCustomParameters({ prompt: 'select_account' });
 
 let isSigningIn = false;
 // In-memory cache only — never store OAuth access tokens in localStorage or sessionStorage.
 let cachedAccessToken: string | null = null;
 
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export type GoogleAuthErrorKind =
+  | 'iframe_popup_blocked'
+  | 'popup_blocked'
+  | 'popup_closed'
+  | 'unauthorized_domain'
+  | 'other';
+
+export class GoogleSheetsAuthError extends Error {
+  kind: GoogleAuthErrorKind;
+  code?: string;
+
+  constructor(kind: GoogleAuthErrorKind, message: string, code?: string) {
+    super(message);
+    this.name = 'GoogleSheetsAuthError';
+    this.kind = kind;
+    this.code = code;
+  }
+}
+
+function classifyFirebaseAuthError(error: unknown): GoogleSheetsAuthError {
+  if (error instanceof GoogleSheetsAuthError) return error;
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = errObj?.code || '';
+  const msg = errObj?.message || '';
+  const inIframe = isEmbeddedIframe();
+
+  if (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    /popup/i.test(code) && /block|support/i.test(code)
+  ) {
+    if (inIframe) {
+      return new GoogleSheetsAuthError(
+        'iframe_popup_blocked',
+        'El navegador bloqueó la ventana emergente dentro de la vista previa. Abrí Pagos en una pestaña nueva o habilitá las ventanas emergentes para este sitio.',
+        code,
+      );
+    }
+    return new GoogleSheetsAuthError(
+      'popup_blocked',
+      'El navegador bloqueó la ventana emergente. Tocá "Conectar sin ventana emergente" para continuar por redirección.',
+      code,
+    );
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return new GoogleSheetsAuthError(
+      'popup_closed',
+      'Se cerró la ventana de Google antes de completar el acceso. Intentá nuevamente.',
+      code,
+    );
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'este dominio';
+    return new GoogleSheetsAuthError(
+      'unauthorized_domain',
+      `El dominio "${host}" todavía no está autorizado en Firebase Auth para iniciar sesión con Google.`,
+      code,
+    );
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return new GoogleSheetsAuthError(
+      'other',
+      'El proveedor de Google no está habilitado en Firebase Authentication para este proyecto.',
+      code,
+    );
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return new GoogleSheetsAuthError(
+      'other',
+      'Error de conexión al contactar con Google. Verificá tu internet e intentá de nuevo.',
+      code,
+    );
+  }
+
+  return new GoogleSheetsAuthError(
+    'other',
+    code
+      ? `No se pudo iniciar sesión con Google (${code}).`
+      : msg || 'No se pudo iniciar sesión con Google.',
+    code || undefined,
+  );
+}
+
 export const initGoogleSheetsAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void,
+  onRedirectError?: (error: GoogleSheetsAuthError) => void,
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
+  let disposed = false;
+  let redirectChecked = false;
+  let unsubscribeAuth: (() => void) | null = null;
+
+  void (async () => {
+    try {
+      const redirectResult = await getRedirectResult(auth);
+      if (disposed) return;
+      if (redirectResult) {
+        const credential = GoogleAuthProvider.credentialFromResult(redirectResult);
+        if (credential?.accessToken) {
+          cachedAccessToken = credential.accessToken;
+          redirectChecked = true;
+          onAuthSuccess?.(redirectResult.user, cachedAccessToken);
+        }
+      }
+    } catch (error) {
+      if (!disposed) {
+        onRedirectError?.(classifyFirebaseAuthError(error));
+      }
+    } finally {
+      redirectChecked = true;
+    }
+
+    if (disposed) return;
+
+    unsubscribeAuth = onAuthStateChanged(auth, (user: User | null) => {
+      if (!redirectChecked) return;
+      if (user) {
+        if (cachedAccessToken) {
+          onAuthSuccess?.(user, cachedAccessToken);
+        } else if (!isSigningIn) {
+          cachedAccessToken = null;
+          onAuthFailure?.();
+        }
+      } else {
         cachedAccessToken = null;
         onAuthFailure?.();
       }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.();
-    }
-  });
+    });
+  })();
+
+  return () => {
+    disposed = true;
+    unsubscribeAuth?.();
+  };
 };
 
-export const signInWithGoogleForSheets = async (): Promise<{
-  user: User;
-  accessToken: string;
-} | null> => {
+export type SignInResult =
+  | { status: 'signed_in'; user: User; accessToken: string }
+  | { status: 'redirecting' };
+
+export const signInWithGoogleForSheets = async (): Promise<SignInResult> => {
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('No se pudo obtener el permiso de acceso a Google Sheets.');
+      throw new GoogleSheetsAuthError(
+        'other',
+        'No se recibió el permiso de acceso a Google Sheets.',
+      );
     }
     cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    return { status: 'signed_in', user: result.user, accessToken: cachedAccessToken };
+  } catch (error) {
+    const classified = classifyFirebaseAuthError(error);
+    if (classified.kind === 'popup_blocked' && !isEmbeddedIframe()) {
+      await signInWithRedirect(auth, provider);
+      return { status: 'redirecting' };
+    }
+    throw classified;
   } finally {
     isSigningIn = false;
   }
+};
+
+export const signInWithGoogleRedirect = async (): Promise<void> => {
+  if (isEmbeddedIframe()) {
+    throw new GoogleSheetsAuthError(
+      'iframe_popup_blocked',
+      'Por seguridad de Google, la redirección requiere abrir Pagos en una pestaña nueva.',
+    );
+  }
+  await signInWithRedirect(auth, provider);
 };
 
 export const getGoogleSheetsAccessToken = async (): Promise<string | null> => {

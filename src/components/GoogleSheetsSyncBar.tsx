@@ -14,8 +14,12 @@ import {
 } from 'lucide-react';
 import {
   clearGoogleSheetsToken,
+  GoogleAuthErrorKind,
+  GoogleSheetsAuthError,
   initGoogleSheetsAuth,
+  isEmbeddedIframe,
   signInWithGoogleForSheets,
+  signInWithGoogleRedirect,
   signOutGoogleSheets,
 } from '../lib/googleSheetsAuth';
 import {
@@ -84,10 +88,12 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const [config, setConfig] = useState<GoogleSheetConfig | null>(() => loadSheetConfig());
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'ok' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [authErrorKind, setAuthErrorKind] = useState<GoogleAuthErrorKind | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkValue, setLinkValue] = useState('');
   const [linkingBusy, setLinkingBusy] = useState(false);
+  const inIframe = isEmbeddedIframe();
 
   const debounceRef = useRef<number | null>(null);
   const latestLedgerRef = useRef(ledger);
@@ -103,6 +109,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setUser(signedInUser);
         setToken(accessToken);
         setNeedsAuth(false);
+        setAuthErrorKind(null);
         setIsCheckingAuth(false);
       },
       () => {
@@ -110,6 +117,11 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
+      },
+      (redirectErr) => {
+        setSyncState('error');
+        setAuthErrorKind(redirectErr.kind);
+        setStatusMessage(redirectErr.message);
       },
     );
     return unsubscribe;
@@ -190,22 +202,53 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const handleGoogleSignIn = async () => {
     setIsLoggingIn(true);
     setStatusMessage(null);
+    setAuthErrorKind(null);
     setSyncState('idle');
     try {
       const result = await signInWithGoogleForSheets();
-      if (result) {
-        setUser(result.user);
-        setToken(result.accessToken);
-        setNeedsAuth(false);
-        setStatusMessage('Cuenta de Google conectada. Ya podés crear o vincular tu planilla.');
+      if (result.status === 'redirecting') {
+        setStatusMessage('Redirigiendo a Google para completar el acceso...');
+        return;
       }
-    } catch {
+      setUser(result.user);
+      setToken(result.accessToken);
+      setNeedsAuth(false);
+      setAuthErrorKind(null);
+      setStatusMessage('Cuenta de Google conectada. Ya podés crear o vincular tu planilla.');
+    } catch (error) {
       setSyncState('error');
-      setStatusMessage(
-        'No se pudo completar el inicio de sesión con Google. Permití las ventanas emergentes e intentá de nuevo.',
-      );
+      if (error instanceof GoogleSheetsAuthError) {
+        setAuthErrorKind(error.kind);
+        setStatusMessage(error.message);
+      } else {
+        setAuthErrorKind('other');
+        setStatusMessage(
+          error instanceof Error
+            ? error.message.slice(0, 180)
+            : 'No se pudo completar el inicio de sesión con Google.',
+        );
+      }
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleGoogleRedirectFallback = async () => {
+    setIsLoggingIn(true);
+    setStatusMessage(null);
+    setAuthErrorKind(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (error) {
+      setIsLoggingIn(false);
+      setSyncState('error');
+      if (error instanceof GoogleSheetsAuthError) {
+        setAuthErrorKind(error.kind);
+        setStatusMessage(error.message);
+      } else {
+        setAuthErrorKind('other');
+        setStatusMessage('No se pudo iniciar la redirección con Google.');
+      }
     }
   };
 
@@ -387,19 +430,41 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                 Cargando...
               </span>
             ) : needsAuth ? (
-              <button
-                type="button"
-                onClick={() => void handleGoogleSignIn()}
-                disabled={isLoggingIn}
-                className="inline-flex items-center gap-2.5 h-10 px-4 rounded-xl bg-white hover:bg-neutral-50 text-[#1F1F1F] border border-neutral-300 shadow-xs text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
-              >
-                {isLoggingIn ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#005cf8]" />
-                ) : (
-                  <GoogleLogoIcon />
-                )}
-                Sign in with Google
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleSignIn()}
+                  disabled={isLoggingIn}
+                  className="inline-flex items-center gap-2.5 h-10 px-4 rounded-xl bg-white hover:bg-neutral-50 text-[#1F1F1F] border border-neutral-300 shadow-xs text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  {isLoggingIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#005cf8]" />
+                  ) : (
+                    <GoogleLogoIcon />
+                  )}
+                  Sign in with Google
+                </button>
+                {authErrorKind === 'iframe_popup_blocked' || (inIframe && syncState === 'error') ? (
+                  <a
+                    href={`${typeof window !== 'undefined' ? window.location.origin : ''}/coach?tab=pagos`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Abrir en pestaña nueva
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : !inIframe && (authErrorKind === 'popup_blocked' || syncState === 'error') ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleRedirectFallback()}
+                    disabled={isLoggingIn}
+                    className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    Conectar sin ventana emergente
+                  </button>
+                ) : null}
+              </div>
             ) : !config ? (
               <>
                 <button

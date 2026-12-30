@@ -85,6 +85,24 @@ const OVERVIEW_MONTHS = [
 ] as const;
 
 function loadSavedCoachSubTab(): CoachSubTab {
+  if (typeof window !== 'undefined') {
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (
+        tabParam === 'resumen' ||
+        tabParam === 'pagos' ||
+        tabParam === 'alumnos' ||
+        tabParam === 'rutinas' ||
+        tabParam === 'catalogo' ||
+        tabParam === 'evaluaciones' ||
+        tabParam === 'coaches'
+      ) {
+        return tabParam;
+      }
+    } catch {
+      // Ignore URL parse errors
+    }
+  }
   try {
     const val = sessionStorage.getItem(COACH_SUBTAB_KEY);
     if (
