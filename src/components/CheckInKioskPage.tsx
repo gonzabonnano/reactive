@@ -5,15 +5,14 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
-  Clock,
   Delete,
   Dumbbell,
   Flame,
   Hash,
   Loader2,
   QrCode,
-  RefreshCw,
   SwitchCamera,
+  X,
 } from 'lucide-react';
 import jsQR from 'jsqr';
 import {
@@ -21,9 +20,9 @@ import {
   parseMemberQrPayload,
   toLocalIsoDate,
 } from '../lib/attendanceUtils';
-import { fetchTodayCheckIns, performMemberCheckIn } from '../lib/gymService';
+import { performMemberCheckIn } from '../lib/gymService';
 import { cleanDni, getPaymentStatusLabel } from '../lib/utils';
-import { CheckInFeedItem, CheckInResult } from '../types';
+import { CheckInResult } from '../types';
 
 interface CheckInKioskPageProps {
   onBack: () => void;
@@ -92,9 +91,6 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<CheckInResult | null>(null);
-
-  const [todayFeed, setTodayFeed] = useState<CheckInFeedItem[]>([]);
-  const [loadingFeed, setLoadingFeed] = useState(true);
   const [clockText, setClockText] = useState(() => formatLocalTimeHHMM(new Date()));
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -117,29 +113,14 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
     month: 'long',
   }).format(new Date());
 
-  const loadFeed = useCallback(async () => {
-    setLoadingFeed(true);
-    try {
-      const items = await fetchTodayCheckIns(toLocalIsoDate(new Date()));
-      setTodayFeed(items);
-    } finally {
-      setLoadingFeed(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void loadFeed();
     const clockId = window.setInterval(() => {
       setClockText(formatLocalTimeHHMM(new Date()));
     }, 15000);
-    const feedId = window.setInterval(() => {
-      void loadFeed();
-    }, 30000);
     return () => {
       window.clearInterval(clockId);
-      window.clearInterval(feedId);
     };
-  }, [loadFeed]);
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (scanTimerRef.current !== null) {
@@ -240,8 +221,8 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
         setResult(response);
         setDniInput('');
         playFeedbackTone(response.alreadyCheckedIn ? 'repeat' : 'success');
-        void loadFeed();
-        scheduleAutoClear(5000);
+        const isOverdue = response.member.paymentStatus === 'vencido';
+        scheduleAutoClear(isOverdue ? 7000 : 5000);
       } catch (err) {
         const message =
           err instanceof Error
@@ -254,7 +235,7 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
         setSubmitting(false);
       }
     },
-    [loadFeed, scheduleAutoClear],
+    [scheduleAutoClear],
   );
 
   // Camera lifecycle + continuous jsQR scanning loop
@@ -431,25 +412,23 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
       </header>
 
       {/* Main Kiosk Workspace */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Primary Check-In Panel */}
-          <section className="lg:col-span-7 space-y-5">
-            <div className="space-y-1.5">
-              <h1 className="font-sheet italic text-3xl sm:text-4xl font-extrabold uppercase tracking-wide text-white leading-tight text-balance">
-                Check-in del club
-              </h1>
-              <p className="text-sm text-neutral-400">
-                Mostrá tu QR personal a la cámara o ingresá tu DNI. Cada ingreso marca la tilde en tu calendario y cuenta como rutina.
-              </p>
-            </div>
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
+        <section className="space-y-5">
+          <div className="space-y-1.5 text-center">
+            <h1 className="font-sheet italic text-3xl sm:text-4xl font-extrabold uppercase tracking-wide text-white leading-tight text-balance">
+              Check-in del club
+            </h1>
+            <p className="text-sm text-neutral-400">
+              Mostrá tu QR personal a la cámara o ingresá tu DNI. Cada ingreso marca la tilde en tu calendario y cuenta como rutina.
+            </p>
+          </div>
 
-            {/* Interactive Mode Switcher */}
-            <div
-              role="tablist"
-              aria-label="Método de check-in"
-              className="grid grid-cols-2 gap-1.5 p-1 bg-[#12151B] rounded-xl border border-white/10 max-w-sm"
-            >
+          {/* Interactive Mode Switcher */}
+          <div
+            role="tablist"
+            aria-label="Método de check-in"
+            className="grid grid-cols-2 gap-1.5 p-1 bg-[#12151B] rounded-xl border border-white/10 max-w-sm mx-auto"
+          >
               <button
                 type="button"
                 role="tab"
@@ -489,14 +468,22 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
             </div>
 
             {/* Confirmation / Result Card */}
-            {result && (
+            {result && (() => {
+              const isOverdue = result.member.paymentStatus === 'vencido';
+              return (
               <div
                 role="status"
                 aria-live="polite"
-                className="bg-[#111419] border border-emerald-500/40 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xl"
+                className={`bg-[#111419] border rounded-2xl p-6 sm:p-8 space-y-6 shadow-xl ${
+                  isOverdue ? 'border-red-500/60' : 'border-emerald-500/40'
+                }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-                  <div className="w-20 h-20 rounded-full overflow-hidden bg-[#1A1E26] border-2 border-emerald-400/70 flex items-center justify-center shrink-0">
+                  <div
+                    className={`w-20 h-20 rounded-full overflow-hidden bg-[#1A1E26] border-2 flex items-center justify-center shrink-0 ${
+                      isOverdue ? 'border-red-500' : 'border-emerald-400/70'
+                    }`}
+                  >
                     {result.member.avatarUrl ? (
                       <img
                         src={result.member.avatarUrl}
@@ -528,6 +515,15 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                       <span className={paymentTone.text}>{paymentTone.label}</span>
                     </p>
                   </div>
+
+                  {isOverdue && (
+                    <div
+                      aria-label="Cuota vencida"
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-red-500/15 border border-red-500/50 flex items-center justify-center shrink-0 self-start sm:self-center"
+                    >
+                      <X className="w-10 h-10 sm:w-12 sm:h-12 text-red-500" strokeWidth={3} />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-4 pt-5 border-t border-white/10">
@@ -564,7 +560,8 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                   Siguiente socio
                 </button>
               </div>
-            )}
+              );
+            })()}
 
             {/* Keep <video> mounted while in camera mode so MediaStream never detaches between scans */}
             {mode === 'camera' && (
@@ -763,87 +760,7 @@ export const CheckInKioskPage: React.FC<CheckInKioskPageProps> = ({ onBack }) =>
                 <span>{errorMsg}</span>
               </div>
             )}
-          </section>
-
-          {/* Today's Arrivals Feed */}
-          <aside className="lg:col-span-5 bg-[#111419] border border-white/10 rounded-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-white">Ingresos de hoy</h2>
-                <p className="text-xs text-neutral-400 font-mono tabular-nums mt-0.5">
-                  {todayFeed.length} {todayFeed.length === 1 ? 'asistencia' : 'asistencias'} · {todayIso.split('-').reverse().join('/')}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadFeed()}
-                aria-label="Actualizar ingresos de hoy"
-                className="min-w-[40px] min-h-[40px] rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 inline-flex items-center justify-center text-neutral-300 hover:text-white transition-colors"
-              >
-                <RefreshCw className={`w-4 h-4 ${loadingFeed ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            {loadingFeed && todayFeed.length === 0 ? (
-              <div className="py-12 px-5 flex items-center justify-center gap-2 text-xs text-neutral-400">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Cargando ingresos...</span>
-              </div>
-            ) : todayFeed.length === 0 ? (
-              <div className="py-12 px-5 text-center space-y-1.5">
-                <Clock className="w-7 h-7 text-neutral-600 mx-auto" />
-                <p className="text-sm text-neutral-300 font-medium">Todavía no hay ingresos hoy</p>
-                <p className="text-xs text-neutral-500">
-                  Cuando alguien escanee su QR o cargue su DNI aparecerá acá al instante.
-                </p>
-              </div>
-            ) : (
-              <ul className="divide-y divide-white/10 max-h-[520px] overflow-y-auto">
-                {todayFeed.map((item) => (
-                  <li
-                    key={item.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full overflow-hidden bg-[#1D222B] border border-white/10 flex items-center justify-center shrink-0">
-                        {item.avatarUrl ? (
-                          <img
-                            src={item.avatarUrl}
-                            alt=""
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-[11px] font-bold text-neutral-200">
-                            {getInitials(item.fullName)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-white truncate">
-                          {item.fullName}
-                        </p>
-                        <p className="text-xs text-neutral-400 font-mono tabular-nums">
-                          {item.source === 'qr' ? 'QR' : 'DNI'}
-                          {item.paymentStatus === 'vencido' && (
-                            <span className="text-red-400 font-sans"> · Cuota vencida</span>
-                          )}
-                          {item.paymentStatus === 'por_vencer' && (
-                            <span className="text-amber-300 font-sans"> · Por vencer</span>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="text-xs font-mono tabular-nums text-neutral-300 shrink-0">
-                      {item.time}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </aside>
-        </div>
+        </section>
       </main>
     </div>
   );
