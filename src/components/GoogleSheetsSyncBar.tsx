@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   clearGoogleSheetsToken,
+  FIREBASE_PROJECT_ID,
   GoogleAuthErrorKind,
   GoogleSheetsAuthError,
   initGoogleSheetsAuth,
@@ -118,6 +119,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const [includeUnmatched, setIncludeUnmatched] = useState(true);
   const [applyingImport, setApplyingImport] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const inIframe = isEmbeddedIframe();
 
@@ -569,7 +571,18 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                   )}
                   Sign in with Google
                 </button>
-                {authErrorKind === 'iframe_popup_blocked' || (inIframe && syncState === 'error') ? (
+                {authErrorKind === 'unauthorized_domain' ? (
+                  <a
+                    href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Autorizar dominio en Firebase
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : authErrorKind === 'iframe_popup_blocked' ||
+                  (inIframe && syncState === 'error') ? (
                   <a
                     href={`${typeof window !== 'undefined' ? window.location.origin : ''}/coach?tab=pagos`}
                     target="_blank"
@@ -725,7 +738,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         {/* Inline status / error feedback */}
         {statusMessage && (
           <div
-            className={`mt-3 pt-2.5 border-t border-neutral-100 flex items-center gap-2 text-xs font-medium ${
+            className={`mt-3 pt-2.5 border-t border-neutral-100 flex flex-col gap-2 text-xs font-medium ${
               syncState === 'error'
                 ? 'text-red-600'
                 : syncState === 'ok'
@@ -733,12 +746,37 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                 : 'text-neutral-600'
             }`}
           >
-            {syncState === 'error' ? (
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            ) : syncState === 'ok' ? (
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            ) : null}
-            <span>{statusMessage}</span>
+            <div className="flex items-center gap-2">
+              {syncState === 'error' ? (
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              ) : syncState === 'ok' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              ) : null}
+              <span>{statusMessage}</span>
+            </div>
+
+            {authErrorKind === 'unauthorized_domain' && typeof window !== 'undefined' && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[11px] text-amber-950 font-normal flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  En Firebase Console → <strong>Authentication → Settings → Dominios autorizados</strong>, agregá{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-white border border-amber-300 font-mono font-semibold">
+                    {window.location.hostname}
+                  </code>{' '}
+                  para habilitar Google en tu dominio propio.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(window.location.hostname);
+                    setCopiedHost(true);
+                    window.setTimeout(() => setCopiedHost(false), 2000);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 transition-colors"
+                >
+                  {copiedHost ? 'Copiado' : 'Copiar dominio'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

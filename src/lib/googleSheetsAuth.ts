@@ -11,6 +11,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
