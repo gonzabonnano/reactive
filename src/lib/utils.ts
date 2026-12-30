@@ -40,7 +40,7 @@ export function getPaymentStatusLabel(status: PaymentStatus): string {
     case 'al_dia':
       return 'Al día';
     case 'por_vencer':
-      return 'Por vencer';
+      return 'Está por vencer';
     case 'vencido':
       return 'Vencido';
   }

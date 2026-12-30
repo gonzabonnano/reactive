@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, Eye, Play, Printer, TrendingUp, X } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { makeWeightLogId } from '../data/seedData';
 import {
   buildDefaultCover,
@@ -158,7 +159,13 @@ const DaySheetContent: React.FC<DaySheetContentProps> = ({
               {day.planLabel || `PLANIFICACIÓN ${client.planNumber} - ${client.fullName.toUpperCase()}`}
             </p>
             <p className="text-xs text-neutral-600 mt-0.5">
-              {client.cycleLabel} · <span className="font-mono tabular-nums">DNI {client.dni}</span>
+              {client.cycleLabel}
+              {!isProvisoryDni(client.dni) && (
+                <>
+                  {' '}
+                  · <span className="font-mono tabular-nums">DNI {client.dni}</span>
+                </>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

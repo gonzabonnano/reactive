@@ -1,3 +1,4 @@
+import type ExcelJS from 'exceljs';
 import {
   CashflowStatus,
   ClientProfile,
@@ -5,23 +6,6 @@ import {
   MonthlyLedger,
   MonthlyLedgerEntry,
 } from '../types';
-
-const SHEET_CONFIG_STORAGE_KEY = 'rtc_google_sheet_config_v1';
-const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
-
-export interface GoogleSheetConfig {
-  spreadsheetId: string;
-  spreadsheetUrl: string;
-  title: string;
-  autoSync: boolean;
-  lastSyncedAt?: string;
-}
-
-export interface SpreadsheetTabMeta {
-  sheetId: number;
-  title: string;
-  index: number;
-}
 
 export interface ParsedSheetRow {
   importKey: string;
@@ -49,73 +33,30 @@ export interface SheetImportPreview {
   oweCount: number;
 }
 
-export class SheetsAuthError extends Error {
-  constructor(message = 'Tu sesión de Google expiró. Volvé a conectar tu cuenta.') {
-    super(message);
-    this.name = 'SheetsAuthError';
-  }
+export interface SpreadsheetFileImportResult {
+  fileName: string;
+  tabs: Array<{ title: string; preview: SheetImportPreview }>;
+  defaultTabTitle: string;
 }
 
-export class SheetRangeNotFoundError extends Error {
-  constructor(message = 'La solapa todavía no existe en Google Sheets.') {
-    super(message);
-    this.name = 'SheetRangeNotFoundError';
-  }
-}
+type ExcelJsModule = typeof import('exceljs') & { default?: typeof import('exceljs') };
 
-export function loadSheetConfig(): GoogleSheetConfig | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(SHEET_CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GoogleSheetConfig>;
-    if (!parsed.spreadsheetId) return null;
-    return {
-      spreadsheetId: parsed.spreadsheetId,
-      spreadsheetUrl:
-        parsed.spreadsheetUrl ||
-        `https://docs.google.com/spreadsheets/d/${parsed.spreadsheetId}/edit`,
-      title: parsed.title || 'REACTIVE · Pagos y Caja',
-      autoSync: Boolean(parsed.autoSync),
-      lastSyncedAt: parsed.lastSyncedAt,
-    };
-  } catch {
-    return null;
+async function createWorkbook(): Promise<ExcelJS.Workbook> {
+  const mod = (await import('exceljs')) as ExcelJsModule;
+  const WorkbookCtor = mod.Workbook || mod.default?.Workbook;
+  if (!WorkbookCtor) {
+    throw new Error('No se pudo inicializar el generador de planillas Excel.');
   }
-}
-
-export function saveSheetConfig(config: GoogleSheetConfig | null) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (!config) {
-      localStorage.removeItem(SHEET_CONFIG_STORAGE_KEY);
-    } else {
-      localStorage.setItem(SHEET_CONFIG_STORAGE_KEY, JSON.stringify(config));
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function extractSpreadsheetId(input: string): string | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-  if (urlMatch?.[1]) return urlMatch[1];
-  if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) return trimmed;
-  return null;
+  return new WorkbookCtor();
 }
 
 /**
- * Uses the clean month tab name (e.g. "ENERO", "DICIEMBRE") so a single
- * production spreadsheet can hold one solapa per month cleanly.
+ * Clean month tab name (e.g. "ENERO", "DICIEMBRE") matching the user's CUOTAS - REACTIVE workbook.
  */
 export function getMonthTabTitle(ledger: Pick<MonthlyLedger, 'monthLabel' | 'monthKey'>): string {
-  return (ledger.monthLabel || ledger.monthKey || 'ENERO').trim().toUpperCase();
-}
-
-function escapeSheetTitle(title: string): string {
-  return `'${title.replace(/'/g, "''")}'`;
+  const raw = (ledger.monthLabel || ledger.monthKey || 'ENERO').trim().toUpperCase();
+  // Excel sheet names cannot exceed 31 chars or contain \ / ? * [ ] :
+  return raw.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'CUOTAS';
 }
 
 export function normalizeNameForMatch(value: string): string {
@@ -141,7 +82,6 @@ export function parseArsAmount(raw: unknown): number {
   const cleaned = raw.replace(/[\$\s\u00A0]/g, '').trim();
   if (!cleaned) return 0;
 
-  // Reject formula errors or non-numeric labels
   if (!/^-?[\d.,]+$/.test(cleaned)) {
     return 0;
   }
@@ -151,14 +91,12 @@ export function parseArsAmount(raw: unknown): number {
   const hasComma = cleaned.includes(',');
 
   if (hasDot && hasComma) {
-    // e.g. 1.250,50 -> 1250.50 (dot = thousands, comma = decimal)
     if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
       normalized = cleaned.replace(/\./g, '').replace(',', '.');
     } else {
       normalized = cleaned.replace(/,/g, '');
     }
   } else if (hasDot) {
-    // e.g. 1.020.000 or 198.700 or 20.000 -> thousands separator in es-AR
     if (/^-?\d{1,3}(\.\d{3})+$/.test(cleaned)) {
       normalized = cleaned.replace(/\./g, '');
     }
@@ -212,8 +150,8 @@ function buildDeterministicSheetKey(name: string, usedKeys: Set<string>): string
 }
 
 /**
- * Parses rows from a "CUOTAS - REACTIVE 2026" style tab (7-col template or
- * variants with a DNI column) into a structured preview ready to merge into Web Pagos.
+ * Parses rows from a "CUOTAS - REACTIVE 2026" style tab (A..F template)
+ * into a structured preview ready to merge into Web Pagos.
  */
 export function parseSheetRowsToImportPreview(
   tabTitle: string,
@@ -229,7 +167,6 @@ export function parseSheetRowsToImportPreview(
     clientByName.set(normalizeNameForMatch(c.fullName), c);
   }
 
-  // Locate main table header row: requires CLIENTE + at least one payment/status header
   let headerRowIdx = -1;
   let colReminder = 0;
   let colClient = 1;
@@ -237,7 +174,6 @@ export function parseSheetRowsToImportPreview(
   let colCash = 3;
   let colTransfer = 4;
   let colObs = 5;
-  let colModality = 6;
   let colDni = -1;
 
   for (let i = 0; i < Math.min(rows.length, 25); i += 1) {
@@ -256,7 +192,6 @@ export function parseSheetRowsToImportPreview(
       const idxCash = normCells.findIndex((c) => c.startsWith('efectivo'));
       const idxTransfer = normCells.findIndex((c) => c.startsWith('transferencia'));
       const idxObs = normCells.findIndex((c) => c.startsWith('observacion'));
-      const idxMod = normCells.findIndex((c) => c.startsWith('modalidad') || c === 'plan');
 
       colDni = idxDni;
       colReminder = idxRem >= 0 ? idxRem : Math.max(0, clientIdx - 1);
@@ -264,12 +199,10 @@ export function parseSheetRowsToImportPreview(
       if (idxCash >= 0) colCash = idxCash;
       if (idxTransfer >= 0) colTransfer = idxTransfer;
       if (idxObs >= 0) colObs = idxObs;
-      if (idxMod >= 0) colModality = idxMod;
       break;
     }
   }
 
-  // Locate GASTOS section header row
   let expensesHeaderIdx = -1;
   let expConceptCol = 0;
   let expAmountCol = 1;
@@ -303,7 +236,6 @@ export function parseSheetRowsToImportPreview(
       const cashAmount = parseArsAmount(r[colCash]);
       const transferAmount = parseArsAmount(r[colTransfer]);
       const observations = String(r[colObs] ?? '').trim();
-      const modality = String(r[colModality] ?? '').trim();
       const rawReminder = String(r[colReminder] ?? '').trim();
       const rawDni = colDni >= 0 ? String(r[colDni] ?? '').replace(/\D/g, '') : '';
 
@@ -318,7 +250,6 @@ export function parseSheetRowsToImportPreview(
         continue;
       }
 
-      // Detect due-day group header like "10/01" or "Vence 10/12"
       const dateHeaderMatch = rawName.match(/(?:vence\s*)?(\d{1,2})\s*\/\s*\d{1,2}/i);
       if (dateHeaderMatch && !rawStatus && cashAmount === 0 && transferAmount === 0) {
         const d = parseInt(dateHeaderMatch[1], 10);
@@ -329,8 +260,7 @@ export function parseSheetRowsToImportPreview(
       const hasMoney = cashAmount > 0 || transferAmount > 0;
       const parsedStatus = parseCashflowStatus(rawStatus, hasMoney);
 
-      // Skip group banner rows (e.g. "VAN A LA FIESTA") with no status, no money, no notes
-      if (!parsedStatus && !hasMoney && !observations && !modality && !rawDni) {
+      if (!parsedStatus && !hasMoney && !observations && !rawDni) {
         continue;
       }
 
@@ -362,19 +292,12 @@ export function parseSheetRowsToImportPreview(
         cashAmount,
         transferAmount,
         observations,
-        modality:
-          modality ||
-          (matchedClient
-            ? matchedClient.planName.toLowerCase().includes('funcional')
-              ? 'Funcional grupal'
-              : 'Semipersonalizado 3x'
-            : ''),
+        modality: '',
         reminderSent,
       });
     }
   }
 
-  // Parse Expenses block
   const expenses: ExpenseItem[] = [];
   if (expensesHeaderIdx >= 0) {
     for (let i = expensesHeaderIdx + 1; i < rows.length; i += 1) {
@@ -396,7 +319,6 @@ export function parseSheetRowsToImportPreview(
         continue;
       }
 
-      // Skip pure category headers like FIJOS / OTROS / ALQUILER / QUINCHO or blank $0 lines
       if (amount <= 0 && !notes) {
         continue;
       }
@@ -452,7 +374,6 @@ export function applyImportPreviewToLedger(
       cashAmount: row.cashAmount,
       transferAmount: row.transferAmount,
       observations: row.observations,
-      modality: row.modality || existing?.modality || '',
       reminderSent: row.reminderSent,
       manuallySet: true,
     };
@@ -463,1034 +384,493 @@ export function applyImportPreviewToLedger(
     monthLabel: targetLedger.monthLabel,
     entries: nextEntries,
     expenses: preview.expenses,
+    excludedDnis: targetLedger.excludedDnis,
     updatedAt: new Date().toISOString(),
   };
 }
 
+function statusArgb(status: CashflowStatus): string {
+  if (status === 'PAGO') return 'FF15803D';
+  if (status === 'DEBE') return 'FFB91C1C';
+  if (status === 'SUSPENDE') return 'FF6D28D9';
+  return 'FF52525B';
+}
+
+const THIN_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FFD4D4D8' } },
+  left: { style: 'thin', color: { argb: 'FFD4D4D8' } },
+  bottom: { style: 'thin', color: { argb: 'FFD4D4D8' } },
+  right: { style: 'thin', color: { argb: 'FFD4D4D8' } },
+};
+
 /**
- * Deterministic fingerprint of ledger entries & expenses (ignoring volatile IDs/timestamps)
- * so two-way auto-sync only applies genuine user edits without ping-pong loops.
+ * Generates a formatted .xlsx workbook for the active month preserving the
+ * exact REACTIVE aesthetic (dark KPI header, cobalt date banners, color-coded
+ * status pills, lime cash, blue transfer, red observation alerts, and expenses)
+ * ready to open directly in Google Sheets or Microsoft Excel.
  */
-export function computeLedgerSyncFingerprint(
-  ledger: Pick<MonthlyLedger, 'entries' | 'expenses'>,
-): string {
-  const entryKeys = Object.keys(ledger.entries || {}).sort();
-  const normalizedEntries = entryKeys.map((key) => {
-    const e = ledger.entries[key];
-    return [
-      key,
-      (e.clientName || '').trim(),
-      Number(e.dueDay) || 10,
-      e.status,
-      Math.round((Number(e.cashAmount) || 0) * 100) / 100,
-      Math.round((Number(e.transferAmount) || 0) * 100) / 100,
-      (e.observations || '').trim(),
-      (e.modality || '').trim(),
-      Boolean(e.reminderSent),
-    ];
-  });
-
-  const normalizedExpenses = [...(ledger.expenses || [])]
-    .map((exp) => [
-      (exp.concept || '').trim(),
-      Math.round((Number(exp.amount) || 0) * 100) / 100,
-      (exp.notes || '').trim(),
-    ])
-    .sort((a, b) => String(a[0]).localeCompare(String(b[0])) || Number(a[1]) - Number(b[1]));
-
-  return JSON.stringify({ e: normalizedEntries, x: normalizedExpenses });
-}
-
-async function sheetsFetch<T>(
-  accessToken: string,
-  url: string,
-  init?: RequestInit,
-): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-
-  if (res.status === 401) {
-    throw new SheetsAuthError();
-  }
-
-  if (!res.ok) {
-    let message = `Error de Google Sheets (${res.status}).`;
-    try {
-      const errJson = (await res.json()) as { error?: { message?: string } };
-      if (errJson?.error?.message) {
-        message = errJson.error.message;
-      }
-    } catch {
-      // Ignore parse error
-    }
-    if (res.status === 400 && /unable to parse range/i.test(message)) {
-      throw new SheetRangeNotFoundError(message);
-    }
-    throw new Error(message);
-  }
-
-  return (await res.json()) as T;
-}
-
-interface SpreadsheetMetaResponse {
-  spreadsheetId: string;
-  spreadsheetUrl: string;
-  properties: { title: string };
-  sheets: Array<{
-    properties: SpreadsheetTabMeta;
-  }>;
-}
-
-interface EntryRowStyleMeta {
-  rowNumber: number; // 1-based
-  kind: 'group' | 'entry';
-  status?: CashflowStatus;
-  obsAlert?: boolean;
-}
-
-function buildMonthSheetValues(
+export async function buildMonthXlsxBuffer(
   ledger: MonthlyLedger,
   clients: ClientProfile[],
-): {
-  values: (string | number)[][];
-  entriesStartRow: number;
-  entriesEndRow: number;
-  rowMeta: EntryRowStyleMeta[];
-  summaryRow: number;
-  expensesHeaderRow: number;
-  expensesStartRow: number;
-  expensesEndRow: number;
-  expensesTotalRow: number;
-} {
+): Promise<ArrayBuffer> {
+  const workbook = await createWorkbook();
+  workbook.creator = 'REACTIVE Club de Entrenamiento';
+  workbook.created = new Date();
+
+  const tabTitle = getMonthTabTitle(ledger);
+  const sheet = workbook.addWorksheet(tabTitle, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  sheet.columns = [
+    { key: 'reminder', width: 8 },
+    { key: 'client', width: 32 },
+    { key: 'status', width: 17 },
+    { key: 'cash', width: 17 },
+    { key: 'transfer', width: 19 },
+    { key: 'obs', width: 36 },
+  ];
+
   const clientMap = new Map(clients.map((c) => [c.dni, c]));
   const sortedEntries = Object.values(ledger.entries).sort((a, b) =>
     a.dueDay === b.dueDay
       ? a.clientName.localeCompare(b.clientName)
       : a.dueDay - b.dueDay,
   );
-
-  const monthTitle = getMonthTabTitle(ledger);
   const monthNum = (ledger.monthKey || '').split('-')[1] || '01';
-  const entriesStartRow = 5;
 
-  const bodyRows: (string | number)[][] = [];
-  const rowMeta: EntryRowStyleMeta[] = [];
+  const totalCash = sortedEntries.reduce((s, e) => s + (Number(e.cashAmount) || 0), 0);
+  const totalTransfer = sortedEntries.reduce((s, e) => s + (Number(e.transferAmount) || 0), 0);
+  const paidCount = sortedEntries.filter((e) => e.status === 'PAGO').length;
+  const oweCount = sortedEntries.filter((e) => e.status === 'DEBE').length;
+  const totalExpenses = ledger.expenses.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const netCaja = totalCash + totalTransfer - totalExpenses;
 
-  let lastDueGroup = '';
+  type BuiltBodyRow =
+    | { kind: 'group'; label: string }
+    | { kind: 'entry'; entry: MonthlyLedgerEntry };
+
+  const bodyItems: BuiltBodyRow[] = [];
+  let lastGroup = '';
   for (const entry of sortedEntries) {
     const client = clientMap.get(entry.dni);
     const dueDay = entry.dueDay || client?.dueDay || 10;
     const dd = String(dueDay).padStart(2, '0');
     const groupLabel = `Vence ${dd}/${monthNum}`;
-
-    if (groupLabel !== lastDueGroup) {
-      lastDueGroup = groupLabel;
-      const rowNumber = entriesStartRow + bodyRows.length;
-      bodyRows.push(['', groupLabel, '', '', '', '', '']);
-      rowMeta.push({ rowNumber, kind: 'group' });
+    if (groupLabel !== lastGroup) {
+      lastGroup = groupLabel;
+      bodyItems.push({ kind: 'group', label: groupLabel });
     }
-
-    const rowNumber = entriesStartRow + bodyRows.length;
-    const cashVal = Number(entry.cashAmount) || 0;
-    const transferVal = Number(entry.transferAmount) || 0;
-    const obs = entry.observations || '';
-    const modality =
-      entry.modality ||
-      (client
-        ? client.planName.toLowerCase().includes('funcional')
-          ? 'Funcional grupal'
-          : 'Semipersonalizado 3x'
-        : '');
-
-    bodyRows.push([
-      entry.reminderSent ? '✓' : '',
-      entry.clientName,
-      entry.status,
-      cashVal > 0 ? cashVal : '',
-      transferVal > 0 ? transferVal : '',
-      obs,
-      modality,
-    ]);
-    rowMeta.push({
-      rowNumber,
-      kind: 'entry',
-      status: entry.status,
-      obsAlert: /falta|debe|atras/i.test(obs),
-    });
+    bodyItems.push({ kind: 'entry', entry });
   }
 
   if (sortedEntries.length === 0) {
-    bodyRows.push(['', 'Sin alumnos cargados en este mes', '', '', '', '', '']);
-    rowMeta.push({ rowNumber: entriesStartRow, kind: 'group' });
+    bodyItems.push({ kind: 'group', label: 'Sin alumnos cargados en este mes' });
   }
 
-  const entriesEndRow = entriesStartRow + bodyRows.length - 1;
-  const summaryRow = entriesEndRow + 1;
-  const expensesHeaderRow = summaryRow + 2;
-  const expensesStartRow = expensesHeaderRow + 1;
-
-  const expenseRows: (string | number)[][] =
+  const entriesStartRow = 5;
+  const entriesEndRow = entriesStartRow + bodyItems.length - 1;
+  const summaryRowNum = entriesEndRow + 1;
+  const expensesHeaderRowNum = summaryRowNum + 2;
+  const expensesStartRowNum = expensesHeaderRowNum + 1;
+  const expenseItems =
     ledger.expenses.length > 0
-      ? ledger.expenses.map((exp) => [
-          exp.concept,
-          Number(exp.amount) || 0,
-          exp.notes || '',
-          '',
-          '',
-          '',
-          '',
-        ])
-      : [['Sin gastos cargados', 0, '', '', '', '', '']];
+      ? ledger.expenses
+      : [{ id: 'empty', concept: 'Sin gastos cargados', amount: 0, notes: '' }];
+  const expensesEndRowNum = expensesStartRowNum + expenseItems.length - 1;
+  const expensesTotalRowNum = expensesEndRowNum + 1;
 
-  const expensesEndRow = expensesStartRow + expenseRows.length - 1;
-  const expensesTotalRow = expensesEndRow + 1;
+  // Row 1: Dark KPI Bar
+  const row1 = sheet.getRow(1);
+  row1.height = 30;
+  for (let col = 1; col <= 6; col += 1) {
+    const cell = row1.getCell(col);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A0A0C' } };
+    cell.font = { name: 'Poppins', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+  }
+  row1.getCell(2).value = tabTitle;
+  row1.getCell(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF005CF8' } };
+  row1.getCell(2).font = { name: 'Poppins', size: 14, bold: true, italic: true, color: { argb: 'FFFFFFFF' } };
 
-  const cashSumFormula = `=SUM(D${entriesStartRow}:D${entriesEndRow})`;
-  const transferSumFormula = `=SUM(E${entriesStartRow}:E${entriesEndRow})`;
-  const expensesSumFormula = `=SUM(B${expensesStartRow}:B${expensesEndRow})`;
-  const netCajaFormula = `=D3+E3-B${expensesTotalRow}`;
-  const paidOweFormula = `=COUNTIF(C${entriesStartRow}:C${entriesEndRow},"PAGO")&" ✅ | "&COUNTIF(C${entriesStartRow}:C${entriesEndRow},"DEBE")&" ❌"`;
+  row1.getCell(3).value = 'CAJA';
+  row1.getCell(3).font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF9CA3AF' } };
+  row1.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
 
-  const syncStamp = new Date().toLocaleString('es-AR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
+  row1.getCell(4).value = {
+    formula: `D3+E3-B${expensesTotalRowNum}`,
+    result: netCaja,
+  };
+  row1.getCell(4).numFmt = '"$"#,##0';
+  row1.getCell(4).font = { name: 'Poppins', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+
+  row1.getCell(5).value = 'GASTOS';
+  row1.getCell(5).font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFF87171' } };
+  row1.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+
+  row1.getCell(6).value = {
+    formula: `B${expensesTotalRowNum}`,
+    result: totalExpenses,
+  };
+  row1.getCell(6).numFmt = '"$"#,##0';
+  row1.getCell(6).font = { name: 'Poppins', size: 13, bold: true, color: { argb: 'FFF87171' } };
+
+  // Row 2: Spacer
+  sheet.getRow(2).height = 8;
+
+  // Row 3: Totals Bar
+  const row3 = sheet.getRow(3);
+  row3.height = 24;
+  row3.getCell(3).value = {
+    formula: `COUNTIF(C${entriesStartRow}:C${entriesEndRow},"PAGO")&" ✅ | "&COUNTIF(C${entriesStartRow}:C${entriesEndRow},"DEBE")&" ❌"`,
+    result: `${paidCount} ✅ | ${oweCount} ❌`,
+  };
+  row3.getCell(3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
+  row3.getCell(3).font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+  row3.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' };
+
+  row3.getCell(4).value = {
+    formula: `SUM(D${entriesStartRow}:D${entriesEndRow})`,
+    result: totalCash,
+  };
+  row3.getCell(4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF65A30D' } };
+  row3.getCell(4).font = { name: 'Poppins', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  row3.getCell(4).numFmt = '"$"#,##0';
+  row3.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+
+  row3.getCell(5).value = {
+    formula: `SUM(E${entriesStartRow}:E${entriesEndRow})`,
+    result: totalTransfer,
+  };
+  row3.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF005CF8' } };
+  row3.getCell(5).font = { name: 'Poppins', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  row3.getCell(5).numFmt = '"$"#,##0';
+  row3.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' };
+
+  // Row 4: Table Headers
+  const row4 = sheet.getRow(4);
+  row4.height = 24;
+  const headers = ['📲', 'CLIENTE', 'ESTADO', 'EFECTIVO', 'TRANSFERENCIA', 'OBSERVACIONES'];
+  headers.forEach((title, idx) => {
+    const col = idx + 1;
+    const cell = row4.getCell(col);
+    cell.value = title;
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: col === 4 ? 'FF4D7C0F' : col === 5 ? 'FF005CF8' : 'FF0A0A0C' },
+    };
+    cell.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: col === 1 || col === 3 ? 'center' : col === 4 || col === 5 ? 'right' : 'left',
+    };
+    cell.border = THIN_BORDER;
   });
 
-  // Exact 7-column CUOTAS - REACTIVE 2026 structure (A..G)
-  const values: (string | number)[][] = [
-    ['', monthTitle, 'CAJA', netCajaFormula, 'GASTOS', `=B${expensesTotalRow}`, `Sync ${syncStamp}`],
-    ['', '', '', '', '', '', ''],
-    ['', '', paidOweFormula, cashSumFormula, transferSumFormula, '', ''],
-    ['📲', 'CLIENTE', 'ESTADO', 'EFECTIVO', 'TRANSFERENCIA', 'OBSERVACIONES', 'MODALIDAD'],
-    ...bodyRows,
-    [
-      '',
-      'Clientes totales',
-      `=COUNTIF(C${entriesStartRow}:C${entriesEndRow},"PAGO")`,
-      cashSumFormula,
-      transferSumFormula,
-      '',
-      '',
-    ],
-    ['', '', '', '', '', '', ''],
-    ['GASTOS', 'MONTO', 'NOTAS', '', '', '', ''],
-    ...expenseRows,
-    ['TOTAL', expensesSumFormula, '', '', '', '', ''],
-  ];
-
-  return {
-    values,
-    entriesStartRow,
-    entriesEndRow,
-    rowMeta,
-    summaryRow,
-    expensesHeaderRow,
-    expensesStartRow,
-    expensesEndRow,
-    expensesTotalRow,
-  };
-}
-
-function rgb(hex: string) {
-  const clean = hex.replace('#', '');
-  return {
-    red: parseInt(clean.slice(0, 2), 16) / 255,
-    green: parseInt(clean.slice(2, 4), 16) / 255,
-    blue: parseInt(clean.slice(4, 6), 16) / 255,
-  };
-}
-
-function statusFillHex(status?: CashflowStatus): string {
-  if (status === 'PAGO') return '#15803D';
-  if (status === 'DEBE') return '#B91C1C';
-  if (status === 'SUSPENDE') return '#6D28D9';
-  return '#52525B';
-}
-
-async function formatMonthSheet(
-  accessToken: string,
-  spreadsheetId: string,
-  sheetId: number,
-  meta: {
-    entriesStartRow: number;
-    entriesEndRow: number;
-    rowMeta: EntryRowStyleMeta[];
-    summaryRow: number;
-    expensesHeaderRow: number;
-    expensesStartRow: number;
-    expensesEndRow: number;
-    expensesTotalRow: number;
-  },
-) {
-  const dark = rgb('#0A0A0C');
-  const darkRow = rgb('#121417');
-  const slate = rgb('#1F2937');
-  const white = rgb('#FFFFFF');
-  const cobalt = rgb('#005cf8');
-  const limeHeader = rgb('#4D7C0F');
-  const limeTotal = rgb('#65A30D');
-  const limeSoft = rgb('#ECFCCB');
-  const blueSoft = rgb('#DBEAFE');
-  const obsSoft = rgb('#F3F4F6');
-  const obsAlertBg = rgb('#EF4444');
-  const red = rgb('#B91C1C');
-  const redText = rgb('#F87171');
-  const mutedGray = rgb('#9CA3AF');
-  const softGray = rgb('#F4F5F7');
-  const borderColor = rgb('#D4D4D8');
-
-  const borderEdge = { style: 'SOLID', width: 1, color: borderColor };
-
-  const requests: Record<string, unknown>[] = [
-    // Reset background & font defaults on working grid
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: 0,
-          endRowIndex: meta.expensesTotalRow + 5,
-          startColumnIndex: 0,
-          endColumnIndex: 7,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: white,
-            textFormat: { fontFamily: 'Poppins', fontSize: 10, foregroundColor: dark },
-            verticalAlignment: 'MIDDLE',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat,verticalAlignment)',
-      },
-    },
-    // Row 1: Dark KPI Summary Bar (Month / CAJA / GASTOS)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 7 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: dark,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 11, foregroundColor: white },
-            verticalAlignment: 'MIDDLE',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat,verticalAlignment)',
-      },
-    },
-    // B1: Month badge in REACTIVE Cobalt Blue
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 1, endColumnIndex: 2 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: cobalt,
-            textFormat: {
-              fontFamily: 'Poppins',
-              bold: true,
-              italic: true,
-              fontSize: 14,
-              foregroundColor: white,
-            },
-            horizontalAlignment: 'CENTER',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)',
-      },
-    },
-    // C1 ("CAJA") & E1 ("GASTOS") labels
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 2, endColumnIndex: 3 },
-        cell: {
-          userEnteredFormat: {
-            horizontalAlignment: 'RIGHT',
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: mutedGray },
-          },
-        },
-        fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 4, endColumnIndex: 5 },
-        cell: {
-          userEnteredFormat: {
-            horizontalAlignment: 'RIGHT',
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: redText },
-          },
-        },
-        fields: 'userEnteredFormat(horizontalAlignment,textFormat)',
-      },
-    },
-    // D1 (CAJA Neta value)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 3, endColumnIndex: 4 },
-        cell: {
-          userEnteredFormat: {
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 13, foregroundColor: white },
-            horizontalAlignment: 'CENTER',
-          },
-        },
-        fields: 'userEnteredFormat(numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    // F1 (GASTOS value)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 5, endColumnIndex: 6 },
-        cell: {
-          userEnteredFormat: {
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 13, foregroundColor: redText },
-            horizontalAlignment: 'CENTER',
-          },
-        },
-        fields: 'userEnteredFormat(numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    // G1 (Sync timestamp)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 6, endColumnIndex: 7 },
-        cell: {
-          userEnteredFormat: {
-            textFormat: { fontFamily: 'Poppins', bold: false, fontSize: 9, foregroundColor: mutedGray },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(textFormat,horizontalAlignment)',
-      },
-    },
-    // Row 3: C3 (✅ | ❌)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 2, endRowIndex: 3, startColumnIndex: 2, endColumnIndex: 3 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: slate,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-            horizontalAlignment: 'CENTER',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)',
-      },
-    },
-    // Row 3: D3 (Total Efectivo - lime green)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 2, endRowIndex: 3, startColumnIndex: 3, endColumnIndex: 4 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: limeTotal,
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 11, foregroundColor: white },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    // Row 3: E3 (Total Transferencia - cobalt blue)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 2, endRowIndex: 3, startColumnIndex: 4, endColumnIndex: 5 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: cobalt,
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 11, foregroundColor: white },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    // Row 4: Main 7-column Header (📲 | CLIENTE | ESTADO | EFECTIVO | TRANSFERENCIA | OBSERVACIONES | MODALIDAD)
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 0, endColumnIndex: 7 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: dark,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-            horizontalAlignment: 'LEFT',
-            verticalAlignment: 'MIDDLE',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 0, endColumnIndex: 1 },
-        cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 2, endColumnIndex: 3 },
-        cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 3, endColumnIndex: 4 },
-        cell: { userEnteredFormat: { backgroundColor: limeHeader, horizontalAlignment: 'RIGHT' } },
-        fields: 'userEnteredFormat(backgroundColor,horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 4, endColumnIndex: 5 },
-        cell: { userEnteredFormat: { backgroundColor: cobalt, horizontalAlignment: 'RIGHT' } },
-        fields: 'userEnteredFormat(backgroundColor,horizontalAlignment)',
-      },
-    },
-    // Base entry columns A..G styling before per-row overrides
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 0,
-          endColumnIndex: 2,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: darkRow,
-            textFormat: { fontFamily: 'Poppins', bold: false, fontSize: 10, foregroundColor: white },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 0,
-          endColumnIndex: 1,
-        },
-        cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 3,
-          endColumnIndex: 4,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: limeSoft,
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: dark },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 4,
-          endColumnIndex: 5,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: blueSoft,
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: dark },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,numberFormat,textFormat,horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 5,
-          endColumnIndex: 6,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: obsSoft,
-            textFormat: { fontFamily: 'Poppins', fontSize: 10, foregroundColor: dark },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.entriesStartRow - 1,
-          endRowIndex: meta.entriesEndRow,
-          startColumnIndex: 6,
-          endColumnIndex: 7,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: white,
-            textFormat: { fontFamily: 'Poppins', fontSize: 10, foregroundColor: dark },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    // Grid borders on the entire main table (header through summaryRow)
-    {
-      updateBorders: {
-        range: {
-          sheetId,
-          startRowIndex: 3,
-          endRowIndex: meta.summaryRow,
-          startColumnIndex: 0,
-          endColumnIndex: 7,
-        },
-        top: borderEdge,
-        bottom: borderEdge,
-        left: borderEdge,
-        right: borderEdge,
-        innerHorizontal: borderEdge,
-        innerVertical: borderEdge,
-      },
-    },
-    // Summary row ("Clientes totales")
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.summaryRow - 1,
-          endRowIndex: meta.summaryRow,
-          startColumnIndex: 0,
-          endColumnIndex: 7,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: softGray,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: dark },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.summaryRow - 1,
-          endRowIndex: meta.summaryRow,
-          startColumnIndex: 2,
-          endColumnIndex: 3,
-        },
-        cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(horizontalAlignment)',
-      },
-    },
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.summaryRow - 1,
-          endRowIndex: meta.summaryRow,
-          startColumnIndex: 3,
-          endColumnIndex: 5,
-        },
-        cell: {
-          userEnteredFormat: {
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(numberFormat,horizontalAlignment)',
-      },
-    },
-    // Expenses Header ("GASTOS | MONTO | NOTAS")
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.expensesHeaderRow - 1,
-          endRowIndex: meta.expensesHeaderRow,
-          startColumnIndex: 0,
-          endColumnIndex: 3,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: red,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    // Expenses MONTO column currency formatting
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.expensesStartRow - 1,
-          endRowIndex: meta.expensesTotalRow,
-          startColumnIndex: 1,
-          endColumnIndex: 2,
-        },
-        cell: {
-          userEnteredFormat: {
-            numberFormat: { type: 'CURRENCY', pattern: '"$"#,##0' },
-            horizontalAlignment: 'RIGHT',
-          },
-        },
-        fields: 'userEnteredFormat(numberFormat,horizontalAlignment)',
-      },
-    },
-    // Expenses TOTAL row
-    {
-      repeatCell: {
-        range: {
-          sheetId,
-          startRowIndex: meta.expensesTotalRow - 1,
-          endRowIndex: meta.expensesTotalRow,
-          startColumnIndex: 0,
-          endColumnIndex: 3,
-        },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: dark,
-            textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-          },
-        },
-        fields: 'userEnteredFormat(backgroundColor,textFormat)',
-      },
-    },
-    {
-      updateBorders: {
-        range: {
-          sheetId,
-          startRowIndex: meta.expensesHeaderRow - 1,
-          endRowIndex: meta.expensesTotalRow,
-          startColumnIndex: 0,
-          endColumnIndex: 3,
-        },
-        top: borderEdge,
-        bottom: borderEdge,
-        left: borderEdge,
-        right: borderEdge,
-        innerHorizontal: borderEdge,
-        innerVertical: borderEdge,
-      },
-    },
-    // Column widths for A..G
-    ...[52, 225, 130, 125, 140, 235, 190].map((pixelSize, colIdx) => ({
-      updateDimensionProperties: {
-        range: {
-          sheetId,
-          dimension: 'COLUMNS',
-          startIndex: colIdx,
-          endIndex: colIdx + 1,
-        },
-        properties: { pixelSize },
-        fields: 'pixelSize',
-      },
-    })),
-    // Row 1 height & freeze header through row 4
-    {
-      updateDimensionProperties: {
-        range: { sheetId, dimension: 'ROWS', startIndex: 0, endIndex: 1 },
-        properties: { pixelSize: 38 },
-        fields: 'pixelSize',
-      },
-    },
-    {
-      updateDimensionProperties: {
-        range: { sheetId, dimension: 'ROWS', startIndex: 3, endIndex: 4 },
-        properties: { pixelSize: 32 },
-        fields: 'pixelSize',
-      },
-    },
-    {
-      updateSheetProperties: {
-        properties: {
-          sheetId,
-          gridProperties: { frozenRowCount: 4 },
-        },
-        fields: 'gridProperties.frozenRowCount',
-      },
-    },
-  ];
-
-  // Per-row group banners, status cell badges, and red alert observations
-  for (const item of meta.rowMeta) {
-    const r0 = item.rowNumber - 1;
+  // Body Rows (5 .. entriesEndRow)
+  bodyItems.forEach((item, idx) => {
+    const r = sheet.getRow(entriesStartRow + idx);
     if (item.kind === 'group') {
-      requests.push({
-        repeatCell: {
-          range: { sheetId, startRowIndex: r0, endRowIndex: r0 + 1, startColumnIndex: 0, endColumnIndex: 7 },
-          cell: {
-            userEnteredFormat: {
-              backgroundColor: cobalt,
-              textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-              horizontalAlignment: 'LEFT',
-            },
-          },
-          fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)',
-        },
-      });
-    } else {
-      requests.push({
-        repeatCell: {
-          range: { sheetId, startRowIndex: r0, endRowIndex: r0 + 1, startColumnIndex: 2, endColumnIndex: 3 },
-          cell: {
-            userEnteredFormat: {
-              backgroundColor: rgb(statusFillHex(item.status)),
-              textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-              horizontalAlignment: 'CENTER',
-            },
-          },
-          fields: 'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)',
-        },
-      });
-      if (item.obsAlert) {
-        requests.push({
-          repeatCell: {
-            range: { sheetId, startRowIndex: r0, endRowIndex: r0 + 1, startColumnIndex: 5, endColumnIndex: 6 },
-            cell: {
-              userEnteredFormat: {
-                backgroundColor: obsAlertBg,
-                textFormat: { fontFamily: 'Poppins', bold: true, fontSize: 10, foregroundColor: white },
-              },
-            },
-            fields: 'userEnteredFormat(backgroundColor,textFormat)',
-          },
-        });
+      r.height = 20;
+      for (let col = 1; col <= 6; col += 1) {
+        const c = r.getCell(col);
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF005CF8' } };
+        c.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        c.alignment = { vertical: 'middle', horizontal: 'left' };
+        c.border = THIN_BORDER;
       }
+      r.getCell(2).value = item.label;
+      return;
     }
-  }
 
-  await sheetsFetch(accessToken, `${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`, {
-    method: 'POST',
-    body: JSON.stringify({ requests }),
-  });
-}
+    const e = item.entry;
+    r.height = 21;
+    const cashVal = Number(e.cashAmount) || 0;
+    const transferVal = Number(e.transferAmount) || 0;
+    const obs = e.observations || '';
+    const obsAlert = /falta|debe|atras/i.test(obs);
 
-export async function fetchSpreadsheetInfo(
-  accessToken: string,
-  spreadsheetId: string,
-): Promise<SpreadsheetMetaResponse> {
-  return sheetsFetch<SpreadsheetMetaResponse>(
-    accessToken,
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties`,
-  );
-}
+    const cRem = r.getCell(1);
+    cRem.value = e.reminderSent ? '✓' : '';
+    cRem.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF121417' } };
+    cRem.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF4ADE80' } };
+    cRem.alignment = { vertical: 'middle', horizontal: 'center' };
+    cRem.border = THIN_BORDER;
 
-export async function importSheetTabPreview(
-  accessToken: string,
-  spreadsheetId: string,
-  tabTitle: string,
-  clients: ClientProfile[],
-): Promise<SheetImportPreview> {
-  const quoted = escapeSheetTitle(tabTitle);
-  const res = await sheetsFetch<{ values?: unknown[][] }>(
-    accessToken,
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${quoted}!A1:L1000`)}?valueRenderOption=UNFORMATTED_VALUE`,
-  );
-  return parseSheetRowsToImportPreview(tabTitle, res.values || [], clients);
-}
+    const cName = r.getCell(2);
+    cName.value = e.clientName;
+    cName.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF121417' } };
+    cName.font = { name: 'Poppins', size: 10, color: { argb: 'FFFFFFFF' } };
+    cName.alignment = { vertical: 'middle', horizontal: 'left' };
+    cName.border = THIN_BORDER;
 
-export async function pollSelectedTabFromSpreadsheet(
-  accessToken: string,
-  spreadsheetId: string,
-  currentLedger: MonthlyLedger,
-  clients: ClientProfile[],
-): Promise<{
-  tabTitle: string;
-  nextLedger: MonthlyLedger;
-  preview: SheetImportPreview;
-  fingerprint: string;
-} | null> {
-  const desiredTabTitle = getMonthTabTitle(currentLedger);
-  let preview: SheetImportPreview;
+    const cStatus = r.getCell(3);
+    cStatus.value = e.status;
+    cStatus.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb(e.status) } };
+    cStatus.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cStatus.alignment = { vertical: 'middle', horizontal: 'center' };
+    cStatus.border = THIN_BORDER;
+    cStatus.dataValidation = {
+      type: 'list',
+      allowBlank: false,
+      formulae: ['"PAGO,DEBE,SUSPENDE,PENDIENTE"'],
+    };
 
-  try {
-    preview = await importSheetTabPreview(accessToken, spreadsheetId, desiredTabTitle, clients);
-  } catch (error) {
-    if (error instanceof SheetRangeNotFoundError) {
-      const year = (currentLedger.monthKey || '').slice(0, 4);
-      const legacyTabTitle = year ? `${desiredTabTitle} ${year}` : '';
-      if (!legacyTabTitle) return null;
-      try {
-        preview = await importSheetTabPreview(accessToken, spreadsheetId, legacyTabTitle, clients);
-      } catch (legacyErr) {
-        if (legacyErr instanceof SheetRangeNotFoundError) return null;
-        throw legacyErr;
-      }
-    } else {
-      throw error;
-    }
-  }
+    const cCash = r.getCell(4);
+    cCash.value = cashVal > 0 ? cashVal : null;
+    cCash.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFCCB' } };
+    cCash.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF111315' } };
+    cCash.numFmt = '"$"#,##0';
+    cCash.alignment = { vertical: 'middle', horizontal: 'right' };
+    cCash.border = THIN_BORDER;
 
-  if (preview.rows.length === 0 && preview.expenses.length === 0) {
-    return null;
-  }
+    const cTransfer = r.getCell(5);
+    cTransfer.value = transferVal > 0 ? transferVal : null;
+    cTransfer.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+    cTransfer.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF111315' } };
+    cTransfer.numFmt = '"$"#,##0';
+    cTransfer.alignment = { vertical: 'middle', horizontal: 'right' };
+    cTransfer.border = THIN_BORDER;
 
-  const nextLedger = applyImportPreviewToLedger(preview, currentLedger, {
-    includeUnmatched: true,
+    const cObs = r.getCell(6);
+    cObs.value = obs;
+    cObs.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: obsAlert ? 'FFEF4444' : 'FFF3F4F6' },
+    };
+    cObs.font = {
+      name: 'Poppins',
+      size: 10,
+      bold: obsAlert,
+      color: { argb: obsAlert ? 'FFFFFFFF' : 'FF111315' },
+    };
+    cObs.alignment = { vertical: 'middle', horizontal: 'left' };
+    cObs.border = THIN_BORDER;
   });
 
-  return {
-    tabTitle: preview.tabTitle,
-    nextLedger,
-    preview,
-    fingerprint: computeLedgerSyncFingerprint(nextLedger),
+  // Summary Row
+  const sumRow = sheet.getRow(summaryRowNum);
+  sumRow.height = 23;
+  for (let col = 1; col <= 6; col += 1) {
+    const c = sumRow.getCell(col);
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F5F7' } };
+    c.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF0A0A0C' } };
+    c.alignment = { vertical: 'middle', horizontal: col === 3 ? 'center' : col === 4 || col === 5 ? 'right' : 'left' };
+    c.border = THIN_BORDER;
+  }
+  sumRow.getCell(2).value = 'Clientes totales';
+  sumRow.getCell(3).value = {
+    formula: `COUNTIF(C${entriesStartRow}:C${entriesEndRow},"PAGO")`,
+    result: paidCount,
   };
-}
+  sumRow.getCell(4).value = {
+    formula: `SUM(D${entriesStartRow}:D${entriesEndRow})`,
+    result: totalCash,
+  };
+  sumRow.getCell(4).numFmt = '"$"#,##0';
+  sumRow.getCell(5).value = {
+    formula: `SUM(E${entriesStartRow}:E${entriesEndRow})`,
+    result: totalTransfer,
+  };
+  sumRow.getCell(5).numFmt = '"$"#,##0';
 
-export async function createPaymentsSpreadsheet(
-  accessToken: string,
-  initialLedger: MonthlyLedger,
-  clients: ClientProfile[],
-): Promise<GoogleSheetConfig> {
-  const tabTitle = getMonthTabTitle(initialLedger);
-  const title = 'CUOTAS - REACTIVE';
-
-  const created = await sheetsFetch<SpreadsheetMetaResponse>(accessToken, SHEETS_API_BASE, {
-    method: 'POST',
-    body: JSON.stringify({
-      properties: {
-        title,
-        locale: 'es_AR',
-      },
-      sheets: [
-        {
-          properties: {
-            title: tabTitle,
-            gridProperties: {
-              rowCount: 300,
-              columnCount: 10,
-            },
-          },
-        },
-      ],
-    }),
+  // Expenses Header
+  const expHeaderRow = sheet.getRow(expensesHeaderRowNum);
+  expHeaderRow.height = 22;
+  ['GASTOS', 'MONTO', 'NOTAS'].forEach((label, idx) => {
+    const col = idx + 1;
+    const c = expHeaderRow.getCell(col);
+    c.value = label;
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB91C1C' } };
+    c.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.alignment = { vertical: 'middle', horizontal: col === 2 ? 'right' : 'left' };
+    c.border = THIN_BORDER;
   });
 
-  const config: GoogleSheetConfig = {
-    spreadsheetId: created.spreadsheetId,
-    spreadsheetUrl: created.spreadsheetUrl,
-    title: created.properties.title || title,
-    autoSync: true,
-    lastSyncedAt: new Date().toISOString(),
-  };
+  // Expense Rows
+  expenseItems.forEach((exp, idx) => {
+    const r = sheet.getRow(expensesStartRowNum + idx);
+    r.height = 20;
+    const cConcept = r.getCell(1);
+    cConcept.value = exp.concept;
+    cConcept.font = { name: 'Poppins', size: 10, color: { argb: 'FF111315' } };
+    cConcept.border = THIN_BORDER;
 
-  await syncLedgerToSpreadsheet(accessToken, config.spreadsheetId, initialLedger, clients);
-  saveSheetConfig(config);
-  return config;
+    const cAmt = r.getCell(2);
+    cAmt.value = Number(exp.amount) || 0;
+    cAmt.numFmt = '"$"#,##0';
+    cAmt.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FF111315' } };
+    cAmt.alignment = { vertical: 'middle', horizontal: 'right' };
+    cAmt.border = THIN_BORDER;
+
+    const cNotes = r.getCell(3);
+    cNotes.value = exp.notes || '';
+    cNotes.font = { name: 'Poppins', size: 10, color: { argb: 'FF52525B' } };
+    cNotes.border = THIN_BORDER;
+  });
+
+  // Expenses Total Row
+  const expTotalRow = sheet.getRow(expensesTotalRowNum);
+  expTotalRow.height = 22;
+  for (let col = 1; col <= 3; col += 1) {
+    const c = expTotalRow.getCell(col);
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A0A0C' } };
+    c.font = { name: 'Poppins', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.alignment = { vertical: 'middle', horizontal: col === 2 ? 'right' : 'left' };
+    c.border = THIN_BORDER;
+  }
+  expTotalRow.getCell(1).value = 'TOTAL';
+  expTotalRow.getCell(2).value = {
+    formula: `SUM(B${expensesStartRowNum}:B${expensesEndRowNum})`,
+    result: totalExpenses,
+  };
+  expTotalRow.getCell(2).numFmt = '"$"#,##0';
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  return buffer as ArrayBuffer;
 }
 
-export async function syncLedgerToSpreadsheet(
-  accessToken: string,
-  spreadsheetId: string,
+export async function downloadMonthXlsx(
   ledger: MonthlyLedger,
   clients: ClientProfile[],
-): Promise<{ tabTitle: string; syncedAt: string; rowCount: number; createdTab: boolean }> {
-  const meta = await fetchSpreadsheetInfo(accessToken, spreadsheetId);
-  const desiredTabTitle = getMonthTabTitle(ledger);
-  const year = (ledger.monthKey || '').slice(0, 4);
-  const legacyTabTitle = year ? `${desiredTabTitle} ${year}` : '';
+): Promise<{ filename: string; tabTitle: string; rowCount: number }> {
+  const buffer = await buildMonthXlsxBuffer(ledger, clients);
+  const tabTitle = getMonthTabTitle(ledger);
+  const filename = `CUOTAS - REACTIVE - ${tabTitle}.xlsx`;
 
-  let targetSheet =
-    meta.sheets.find(
-      (s) => s.properties.title.trim().toLowerCase() === desiredTabTitle.toLowerCase(),
-    ) ||
-    (legacyTabTitle
-      ? meta.sheets.find(
-          (s) => s.properties.title.trim().toLowerCase() === legacyTabTitle.toLowerCase(),
-        )
-      : undefined);
-
-  let createdTab = false;
-  if (!targetSheet) {
-    const addRes = await sheetsFetch<{
-      replies: Array<{ addSheet?: { properties: SpreadsheetTabMeta } }>;
-    }>(accessToken, `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
-      method: 'POST',
-      body: JSON.stringify({
-        requests: [
-          {
-            addSheet: {
-              properties: {
-                title: desiredTabTitle,
-                gridProperties: { rowCount: 300, columnCount: 10 },
-              },
-            },
-          },
-        ],
-      }),
-    });
-    const added = addRes.replies?.[0]?.addSheet;
-    if (!added) {
-      throw new Error(`No se pudo crear la solapa "${desiredTabTitle}" en la planilla.`);
-    }
-    targetSheet = added;
-    createdTab = true;
-  }
-
-  const sheetTitle = targetSheet.properties.title;
-  const sheetId = targetSheet.properties.sheetId;
-  const quoted = escapeSheetTitle(sheetTitle);
-
-  await sheetsFetch(
-    accessToken,
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${quoted}!A1:J500`)}:clear`,
-    { method: 'POST', body: JSON.stringify({}) },
-  );
-
-  const built = buildMonthSheetValues(ledger, clients);
-
-  await sheetsFetch(
-    accessToken,
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${quoted}!A1`)}?valueInputOption=USER_ENTERED`,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        values: built.values,
-      }),
-    },
-  );
-
-  await formatMonthSheet(accessToken, spreadsheetId, sheetId, built).catch(() => undefined);
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 
   return {
-    tabTitle: sheetTitle,
-    syncedAt: new Date().toISOString(),
+    filename,
+    tabTitle,
     rowCount: Object.keys(ledger.entries).length,
-    createdTab,
+  };
+}
+
+function parseCsvTextToRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  const text = csvText.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function extractExcelCellValue(val: ExcelJS.CellValue): string | number {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number' || typeof val === 'string') return val;
+  if (typeof val === 'boolean') return val ? '✓' : '';
+  if (val instanceof Date) return val.toLocaleDateString('es-AR');
+
+  if (typeof val === 'object') {
+    if ('result' in val && val.result !== undefined && val.result !== null) {
+      return extractExcelCellValue(val.result as ExcelJS.CellValue);
+    }
+    if ('richText' in val && Array.isArray(val.richText)) {
+      return val.richText.map((part) => part.text || '').join('');
+    }
+    if ('text' in val && typeof val.text === 'string') {
+      return val.text;
+    }
+  }
+  return '';
+}
+
+export async function parseSpreadsheetFileToImportPreview(
+  file: File,
+  clients: ClientProfile[],
+  preferredTabTitle: string,
+): Promise<SpreadsheetFileImportResult> {
+  const lower = file.name.toLowerCase();
+
+  if (lower.endsWith('.csv')) {
+    const csvText = await file.text();
+    const rawRows = parseCsvTextToRows(csvText);
+    const title = preferredTabTitle || file.name.replace(/\.csv$/i, '').toUpperCase();
+    const preview = parseSheetRowsToImportPreview(title, rawRows, clients);
+    return {
+      fileName: file.name,
+      tabs: [{ title, preview }],
+      defaultTabTitle: title,
+    };
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = await createWorkbook();
+  await workbook.xlsx.load(buffer);
+
+  const tabs: Array<{ title: string; preview: SheetImportPreview }> = [];
+  for (const worksheet of workbook.worksheets) {
+    const rawRows: unknown[][] = [];
+    const maxRow = Math.min(worksheet.rowCount || 0, 1000);
+    for (let r = 1; r <= maxRow; r += 1) {
+      const rowObj = worksheet.getRow(r);
+      const rowArr: unknown[] = [];
+      for (let c = 1; c <= 10; c += 1) {
+        rowArr.push(extractExcelCellValue(rowObj.getCell(c).value));
+      }
+      rawRows.push(rowArr);
+    }
+    const preview = parseSheetRowsToImportPreview(worksheet.name, rawRows, clients);
+    tabs.push({ title: worksheet.name, preview });
+  }
+
+  if (tabs.length === 0) {
+    throw new Error('El archivo no contiene hojas legibles.');
+  }
+
+  const desired = preferredTabTitle.trim().toLowerCase();
+  const matchedTab =
+    tabs.find((t) => t.title.trim().toLowerCase() === desired) ||
+    tabs.find((t) => t.preview.rows.length > 0) ||
+    tabs[0];
+
+  return {
+    fileName: file.name,
+    tabs,
+    defaultTabTitle: matchedTab.title,
   };
 }

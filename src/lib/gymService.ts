@@ -1,4 +1,9 @@
 import {
+  buildDedupedDecemberBundle,
+  DECEMBER_MONTH_KEY,
+} from '../data/decemberRosterImport';
+import {
+  LEGACY_DEMO_CLIENTS,
   SEED_ATTENDANCE_LOGS,
   SEED_CLIENTS,
   SEED_CONTACTS,
@@ -18,7 +23,13 @@ import {
   SavedPlanRecord,
   WeightLog,
 } from '../types';
-import { loadLocalClients } from './adminStore';
+import {
+  buildInitialMonthlyLedger,
+  loadClientPhones,
+  loadLocalClients,
+  saveLocalClientsBatch,
+} from './adminStore';
+import { resolveEffectiveClientBilling } from './paymentRules';
 import { cleanDni } from './utils';
 
 export type DataSourceMode = 'cloud' | 'demo';
@@ -113,13 +124,25 @@ export function getDemoClientBundle(rawDni: string): LoadedClientBundle | null {
   const allLocalClients = loadLocalClients();
   const client =
     allLocalClients.find((c) => c.dni === dni) ||
-    SEED_CLIENTS.find((c) => c.dni === dni);
+    SEED_CLIENTS.find((c) => c.dni === dni) ||
+    LEGACY_DEMO_CLIENTS.find((c) => c.dni === dni);
   if (!client) return null;
   const savedLocal = loadLocalLogs(dni);
   const savedAttendance = loadLocalAttendance(dni);
+  const payments = [...(SEED_PAYMENTS[dni] || [])];
+  const now = new Date();
+  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const currentLedger = buildInitialMonthlyLedger(
+    currentMonthKey,
+    currentMonthKey,
+    allLocalClients.length > 0 ? allLocalClients : SEED_CLIENTS,
+    { referenceDate: now },
+  );
+  const effectiveClient = resolveEffectiveClientBilling(client, currentLedger, payments, now);
+
   return {
-    client,
-    payments: [...(SEED_PAYMENTS[dni] || [])],
+    client: effectiveClient,
+    payments,
     routines: [...(SEED_ROUTINES[dni] || [])].sort((a, b) => a.order - b.order),
     weightLogs: savedLocal ?? [...(SEED_WEIGHT_LOGS[dni] || [])],
     attendanceLogs: savedAttendance ?? [...(SEED_ATTENDANCE_LOGS[dni] || [])],
@@ -455,6 +478,7 @@ export async function upsertPayment(
   payment: PaymentRecord,
   clientPaymentStatus?: PaymentStatus,
   methodType: 'POST' | 'PUT' = 'PUT',
+  clientActive?: boolean,
 ): Promise<boolean> {
   const dni = cleanDni(dniRaw);
   const id = payment.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -470,6 +494,7 @@ export async function upsertPayment(
     method: (payment.method || '').slice(0, 40),
     receiptNote: (payment.receiptNote || '').slice(0, 200),
     clientPaymentStatus,
+    ...(typeof clientActive === 'boolean' ? { clientActive } : {}),
     updatedAt: new Date().toISOString(),
   };
 
@@ -713,6 +738,7 @@ export async function saveMonthlyLedgerToD1(
       monthLabel: ledger.monthLabel,
       entries: ledger.entries,
       expenses: ledger.expenses,
+      excludedDnis: ledger.excludedDnis || [],
     }),
   });
   if (!isJsonResponse(res)) return false;
@@ -781,3 +807,90 @@ export async function seedDemoDataToD1(): Promise<number> {
   const data = (await res.json()) as { count?: number };
   return Number(data.count) || 0;
 }
+
+export const DECEMBER_ROSTER_SYNC_FLAG = 'rtc_dec2026_roster_synced_v2';
+
+export interface DecemberRosterSyncResult {
+  totalProfiles: number;
+  matchedExisting: number;
+  createdNew: number;
+  cloudSynced: boolean;
+  ledger: MonthlyLedger;
+}
+
+export async function syncDecemberRosterToD1AndLocal(
+  existingClientsHint?: ClientProfile[],
+): Promise<DecemberRosterSyncResult> {
+  let cloudClients: ClientProfile[] = [];
+  let cloudAvailable = false;
+  try {
+    cloudClients = await listAllClients();
+    cloudAvailable = true;
+  } catch {
+    cloudClients = existingClientsHint || loadLocalClients();
+  }
+
+  const existingLedger = cloudAvailable
+    ? await fetchMonthlyLedgerFromD1(DECEMBER_MONTH_KEY).catch(() => null)
+    : null;
+
+  const mergedSource = new Map<string, ClientProfile>();
+  for (const c of loadLocalClients()) mergedSource.set(c.dni, c);
+  for (const c of cloudClients) mergedSource.set(c.dni, c);
+
+  const bundle = buildDedupedDecemberBundle(
+    Array.from(mergedSource.values()),
+    existingLedger,
+    loadClientPhones(),
+  );
+
+  saveLocalClientsBatch(bundle.clients);
+
+  let cloudSynced = false;
+  if (cloudAvailable) {
+    const res = await fetch('/api/seed', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      },
+      body: JSON.stringify({
+        clients: bundle.clients,
+        contacts: bundle.contacts,
+        payments: bundle.payments,
+        monthlyLedgers: [
+          {
+            monthKey: bundle.ledger.monthKey,
+            monthLabel: bundle.ledger.monthLabel,
+            entries: bundle.ledger.entries,
+            expenses: bundle.ledger.expenses,
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw new Error('No se pudo sincronizar el padrón de Diciembre en Cloudflare D1.');
+    }
+
+    // Remove legacy sample December payment ID for Martina Kirchner so December never duplicates
+    await removePayment('40123456', 'pay_2026_12').catch(() => undefined);
+    cloudSynced = true;
+  }
+
+  try {
+    localStorage.setItem(DECEMBER_ROSTER_SYNC_FLAG, 'done');
+  } catch {
+    // Ignore storage errors
+  }
+
+  return {
+    totalProfiles: bundle.clients.length,
+    matchedExisting: bundle.matchedExistingCount,
+    createdNew: bundle.createdNewCount,
+    cloudSynced,
+    ledger: bundle.ledger,
+  };
+}
+

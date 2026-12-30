@@ -150,6 +150,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
         month_label TEXT NOT NULL,
         entries_json TEXT NOT NULL,
         expenses_json TEXT NOT NULL,
+        excluded_dnis_json TEXT NOT NULL DEFAULT '[]',
         updated_at TEXT NOT NULL
       )
     `),
@@ -201,6 +202,11 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     const hasAttendanceSeeded = info.results.some((col) => col.name === 'attendance_seeded');
     if (!hasAttendanceSeeded) {
       await db.prepare('ALTER TABLE clients ADD COLUMN attendance_seeded INTEGER NOT NULL DEFAULT 0').run();
+    }
+    const ledgerInfo = await db.prepare('PRAGMA table_info(monthly_ledgers)').all<{ name: string }>();
+    const hasExcludedDnis = ledgerInfo.results.some((col) => col.name === 'excluded_dnis_json');
+    if (!hasExcludedDnis) {
+      await db.prepare("ALTER TABLE monthly_ledgers ADD COLUMN excluded_dnis_json TEXT NOT NULL DEFAULT '[]'").run();
     }
   } catch {
     // Ignore if ALTER TABLE is not needed
@@ -338,6 +344,91 @@ export function mapClientRow(row: ClientRow) {
     paymentStatus: row.payment_status || 'al_dia',
     avatarUrl: row.avatar_base64 || null,
     updatedAt: row.updated_at,
+  };
+}
+
+function clampDay(year: number, month1To12: number, dueDay: number): number {
+  const days = new Date(year, month1To12, 0).getDate();
+  return Math.max(1, Math.min(days, Math.round(dueDay || 10)));
+}
+
+function makeDueIso(year: number, month1To12: number, dueDay: number): string {
+  return `${year}-${String(month1To12).padStart(2, '0')}-${String(clampDay(year, month1To12, dueDay)).padStart(2, '0')}`;
+}
+
+function diffDays(targetIso: string, now: Date): number {
+  const parts = String(targetIso || '').split('T')[0].split('-');
+  if (parts.length !== 3) return 0;
+  const target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+  return Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+export function applyServerBillingRules<T extends { dni: string; active: boolean; dueDay: number; nextDueDate: string; paymentStatus: string }>(
+  client: T,
+  currentLedgerEntries: Record<string, Record<string, unknown>>,
+  payments: Array<{ dni?: string; period?: string; dueDate?: string; status?: string }>,
+  now = new Date(),
+): T {
+  const currY = now.getFullYear();
+  const currM = now.getMonth() + 1;
+  const currentMonthKey = `${currY}-${String(currM).padStart(2, '0')}`;
+  const dueDay = Math.max(1, Math.min(31, client.dueDay || 10));
+  const currentDueIso = makeDueIso(currY, currM, dueDay);
+  const nextY = currM === 12 ? currY + 1 : currY;
+  const nextM = currM === 12 ? 1 : currM + 1;
+  const nextMonthDueIso = makeDueIso(nextY, nextM, dueDay);
+
+  const entry = currentLedgerEntries?.[client.dni];
+  let entryStatus: string | null = null;
+  if (entry) {
+    const paid = (Number(entry.cashAmount) || 0) + (Number(entry.transferAmount) || 0);
+    entryStatus = entry.status === 'PAGO' || paid > 0 ? 'PAGO' : String(entry.status || 'PENDIENTE');
+  } else {
+    const paidRec = payments.find(
+      (p) =>
+        (!p.dni || p.dni === client.dni) &&
+        p.status === 'pagado' &&
+        (p.period === currentMonthKey || String(p.dueDate || '').startsWith(`${currentMonthKey}-`)),
+    );
+    if (paidRec) entryStatus = 'PAGO';
+  }
+
+  if (entryStatus === 'SUSPENDE' || (!client.active && entryStatus !== 'PAGO')) {
+    return {
+      ...client,
+      active: false,
+      nextDueDate: entry ? currentDueIso : client.nextDueDate || currentDueIso,
+    };
+  }
+
+  if (entryStatus === 'PAGO') {
+    const dNext = diffDays(nextMonthDueIso, now);
+    const nextStatus = dNext <= 0 ? 'vencido' : dNext <= 5 ? 'por_vencer' : 'al_dia';
+    return {
+      ...client,
+      nextDueDate: nextMonthDueIso,
+      paymentStatus: nextStatus,
+    };
+  }
+
+  if (entryStatus === 'DEBE') {
+    return {
+      ...client,
+      nextDueDate: currentDueIso,
+      paymentStatus: 'vencido',
+    };
+  }
+
+  const storedMonth = String(client.nextDueDate || '').slice(0, 7);
+  const targetDue = storedMonth > currentMonthKey && entryStatus === null ? client.nextDueDate : currentDueIso;
+  const daysLeft = diffDays(targetDue, now);
+  const effectiveStatus = daysLeft <= 0 ? 'vencido' : daysLeft <= 5 ? 'por_vencer' : 'al_dia';
+
+  return {
+    ...client,
+    nextDueDate: targetDue,
+    paymentStatus: effectiveStatus,
   };
 }
 

@@ -15,6 +15,7 @@ interface MonthlyLedgerRow {
   month_label: string;
   entries_json: string;
   expenses_json: string;
+  excluded_dnis_json?: string;
   updated_at: string;
 }
 
@@ -30,6 +31,7 @@ const VALID_CLIENT_STATUSES = new Set(['al_dia', 'por_vencer', 'vencido']);
 function parseLedgerRow(row: MonthlyLedgerRow) {
   let entries: Record<string, unknown> = {};
   let expenses: Array<Record<string, unknown>> = [];
+  let excludedDnis: string[] = [];
   try {
     const parsed = JSON.parse(row.entries_json);
     if (parsed && typeof parsed === 'object') entries = parsed as Record<string, unknown>;
@@ -42,11 +44,20 @@ function parseLedgerRow(row: MonthlyLedgerRow) {
   } catch {
     expenses = [];
   }
+  try {
+    const parsed = JSON.parse(row.excluded_dnis_json || '[]');
+    if (Array.isArray(parsed)) {
+      excludedDnis = parsed.map((x) => String(x || '')).filter(Boolean);
+    }
+  } catch {
+    excludedDnis = [];
+  }
   return {
     monthKey: row.month_key,
     monthLabel: row.month_label,
     entries,
     expenses,
+    excludedDnis,
     updatedAt: row.updated_at,
   };
 }
@@ -83,7 +94,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const { results } = await env.DB.prepare(
-      'SELECT * FROM payments ORDER BY due_date DESC LIMIT 200',
+      'SELECT * FROM payments ORDER BY due_date DESC LIMIT 500',
     ).all<PaymentRow>();
     const pagos = results.map(mapPaymentRow);
     return jsonResponse({ pagos, payments: pagos });
@@ -107,17 +118,28 @@ async function handleUpsertPagos(request: Request, env: Env, isCreate: boolean):
     const monthLabel = String(body.monthLabel || monthKey).trim().slice(0, 40);
     const entries = body.entries && typeof body.entries === 'object' ? body.entries : {};
     const expenses = Array.isArray(body.expenses) ? body.expenses : [];
+    const excludedDnis = Array.isArray(body.excludedDnis)
+      ? body.excludedDnis.map((x) => String(x || '')).filter(Boolean)
+      : [];
 
     await env.DB.prepare(
-      `INSERT INTO monthly_ledgers (month_key, month_label, entries_json, expenses_json, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO monthly_ledgers (month_key, month_label, entries_json, expenses_json, excluded_dnis_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(month_key) DO UPDATE SET
          month_label = excluded.month_label,
          entries_json = excluded.entries_json,
          expenses_json = excluded.expenses_json,
+         excluded_dnis_json = excluded.excluded_dnis_json,
          updated_at = excluded.updated_at`,
     )
-      .bind(monthKey, monthLabel, JSON.stringify(entries), JSON.stringify(expenses), now)
+      .bind(
+        monthKey,
+        monthLabel,
+        JSON.stringify(entries),
+        JSON.stringify(expenses),
+        JSON.stringify(excludedDnis),
+        now,
+      )
       .run();
 
     return jsonResponse({ ok: true, monthKey, updatedAt: now }, isCreate ? 201 : 200);
@@ -165,10 +187,25 @@ async function handleUpsertPagos(request: Request, env: Env, isCreate: boolean):
   ];
 
   const clientPaymentStatus = String(body.clientPaymentStatus || '');
-  if (VALID_CLIENT_STATUSES.has(clientPaymentStatus)) {
+  const hasActiveFlag = typeof body.clientActive === 'boolean';
+  if (VALID_CLIENT_STATUSES.has(clientPaymentStatus) && hasActiveFlag) {
+    statements.push(
+      env.DB.prepare(
+        'UPDATE clients SET payment_status = ?, active = ?, updated_at = ? WHERE dni = ?',
+      ).bind(clientPaymentStatus, body.clientActive ? 1 : 0, now, dni),
+    );
+  } else if (VALID_CLIENT_STATUSES.has(clientPaymentStatus)) {
     statements.push(
       env.DB.prepare('UPDATE clients SET payment_status = ?, updated_at = ? WHERE dni = ?').bind(
         clientPaymentStatus,
+        now,
+        dni,
+      ),
+    );
+  } else if (hasActiveFlag) {
+    statements.push(
+      env.DB.prepare('UPDATE clients SET active = ?, updated_at = ? WHERE dni = ?').bind(
+        body.clientActive ? 1 : 0,
         now,
         dni,
       ),

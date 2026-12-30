@@ -235,7 +235,7 @@ export interface MonthlyLedgerEntry {
   cashAmount: number;
   transferAmount: number;
   observations: string;
-  modality: string;
+  modality?: string;
   reminderSent: boolean;
   manuallySet?: boolean;
 }
@@ -252,6 +252,7 @@ export interface MonthlyLedger {
   monthLabel: string; // "DICIEMBRE"
   entries: Record<string, MonthlyLedgerEntry>;
   expenses: ExpenseItem[];
+  excludedDnis?: string[];
   updatedAt?: string;
 }
 

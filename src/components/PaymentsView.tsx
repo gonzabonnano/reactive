@@ -31,15 +31,18 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({ client, payments }) 
       color: 'text-[#B45309]',
       bg: 'bg-[#FFFBEB] border-[#FDE68A]',
       summary:
-        daysLeft >= 0
-          ? `Tu cuota vence en ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}. Recordá abonar para mantener tu perfil activo.`
-          : 'Tu cuota está próxima a vencer.',
+        daysLeft > 0
+          ? `Tu cuota está por vencer (en ${daysLeft} ${daysLeft === 1 ? 'día' : 'días'}). Recordá abonar para mantener tu perfil activo.`
+          : 'Tu cuota está por vencer.',
     },
     vencido: {
       icon: AlertCircle,
       color: 'text-[#B91C1C]',
       bg: 'bg-[#FEF2F2] border-[#FECACA]',
-      summary: `Tu cuota venció hace ${Math.abs(daysLeft)} ${Math.abs(daysLeft) === 1 ? 'día' : 'días'}. Regularizala en recepción o por transferencia.`,
+      summary:
+        daysLeft === 0
+          ? 'Tu cuota vence hoy. Regularizala en recepción o por transferencia.'
+          : `Tu cuota venció hace ${Math.abs(daysLeft)} ${Math.abs(daysLeft) === 1 ? 'día' : 'días'}. Regularizala en recepción o por transferencia.`,
     },
   }[client.paymentStatus];
 

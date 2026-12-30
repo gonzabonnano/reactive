@@ -1,4 +1,14 @@
+import {
+  buildDedupedDecemberBundle,
+  DECEMBER_MONTH_KEY,
+} from '../data/decemberRosterImport';
 import { SEED_CLIENTS, SEED_CONTACTS, SEED_ROUTINES } from '../data/seedData';
+import {
+  daysBetweenIsoDates,
+  makeMonthDueDateIso,
+  normalizeLedgerStatusesForDate,
+  shouldAutoMarkDebe,
+} from './paymentRules';
 import {
   BaseTemplatePlan,
   CashflowStatus,
@@ -343,6 +353,18 @@ export function saveLocalClient(client: ClientProfile): void {
   }
 }
 
+export function saveLocalClientsBatch(clientsToMerge: ClientProfile[]): void {
+  const existing = loadLocalClients();
+  const map = new Map<string, ClientProfile>();
+  for (const c of existing) map.set(c.dni, c);
+  for (const c of clientsToMerge) map.set(c.dni, c);
+  try {
+    localStorage.setItem(CUSTOM_CLIENTS_KEY, JSON.stringify(Array.from(map.values())));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 // ---------- Client Profile Photo Avatar ----------
 
 export function loadClientAvatar(dni: string): string | null {
@@ -610,13 +632,20 @@ export function saveTemplateFolders(folders: TemplateFolder[]): void {
 export function loadClientPhones(): Record<string, string> {
   const map: Record<string, string> = {};
   for (const c of SEED_CONTACTS) {
-    if (c.phone) map[c.dni] = c.phone;
+    if (c.phone && !/^\+54\s*9\s*11\s*5555-/.test(c.phone)) {
+      map[c.dni] = c.phone;
+    }
   }
   try {
     const raw = localStorage.getItem(PHONES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, string>;
-      return { ...map, ...parsed };
+      for (const [dni, phone] of Object.entries(parsed)) {
+        if (phone && !/^\+54\s*9\s*11\s*5555-/.test(phone)) {
+          map[dni] = phone;
+        }
+      }
+      return map;
     }
   } catch {
     // Ignore
@@ -636,9 +665,28 @@ export function saveClientPhone(dni: string, phone: string): void {
 
 // ---------- Excel-style Monthly Cashflow & Dues Ledger ----------
 
-export function mapCashflowStatusToPaymentStatus(status: CashflowStatus): PaymentStatus {
+export { normalizeLedgerStatusesForDate, shouldAutoMarkDebe };
+
+export function mapCashflowStatusToPaymentStatus(
+  status: CashflowStatus,
+  dueDay = 10,
+  monthKey?: string,
+  referenceDate = new Date(),
+): PaymentStatus {
   if (status === 'PAGO') return 'al_dia';
   if (status === 'DEBE') return 'vencido';
+  if (status === 'PENDIENTE' && monthKey) {
+    const [yStr, mStr] = monthKey.split('-');
+    const y = parseInt(yStr || '', 10);
+    const m = parseInt(mStr || '', 10);
+    if (y && m) {
+      const dueIso = makeMonthDueDateIso(y, m, dueDay);
+      const daysLeft = daysBetweenIsoDates(dueIso, referenceDate);
+      if (daysLeft <= 0) return 'vencido';
+      if (daysLeft <= 5) return 'por_vencer';
+      return 'al_dia';
+    }
+  }
   return 'por_vencer';
 }
 
@@ -648,56 +696,80 @@ function mapPaymentStatusToCashflow(status: PaymentStatus): CashflowStatus {
   return 'SUSPENDE';
 }
 
-function shouldAutoMarkDebe(monthKey: string, dueDay: number, referenceDate = new Date()): boolean {
-  const [yStr, mStr] = monthKey.split('-');
-  const y = parseInt(yStr || '2026', 10);
-  const m = parseInt(mStr || '12', 10);
-  const currY = referenceDate.getFullYear();
-  const currM = referenceDate.getMonth() + 1;
-  const currD = referenceDate.getDate();
-
-  if (y < currY) return true;
-  if (y > currY) return false;
-  if (m < currM) return true;
-  if (m > currM) return false;
-  return currD >= Math.max(1, Math.min(31, dueDay || 10));
+export interface BuildMonthlyLedgerOptions {
+  prevLedger?: MonthlyLedger | null;
+  excludedDnis?: string[];
+  referenceDate?: Date;
 }
 
 export function buildInitialMonthlyLedger(
   monthKey: string,
   monthLabel: string,
   clients: ClientProfile[],
+  options: BuildMonthlyLedgerOptions = {},
 ): MonthlyLedger {
   const phones = loadClientPhones();
+  const referenceDate = options.referenceDate || new Date();
+  const excludedSet = new Set<string>([
+    ...(options.excludedDnis || []),
+    ...(options.prevLedger?.excludedDnis || []),
+  ]);
+
+  if (monthKey === DECEMBER_MONTH_KEY) {
+    const bundle = buildDedupedDecemberBundle(clients, null, phones);
+    const entries: Record<string, MonthlyLedgerEntry> = {};
+    for (const [dni, entry] of Object.entries(bundle.ledger.entries)) {
+      if (!excludedSet.has(dni)) {
+        entries[dni] = entry;
+      }
+    }
+    for (const c of clients) {
+      if (excludedSet.has(c.dni) || entries[c.dni]) continue;
+      entries[c.dni] = {
+        dni: c.dni,
+        clientName: c.fullName,
+        phone: phones[c.dni] || '',
+        dueDay: c.dueDay || 10,
+        status: c.active === false ? 'SUSPENDE' : mapPaymentStatusToCashflow(c.paymentStatus),
+        cashAmount: 0,
+        transferAmount: 0,
+        observations: '',
+        reminderSent: false,
+        manuallySet: c.paymentStatus === 'al_dia',
+      };
+    }
+    return {
+      monthKey,
+      monthLabel,
+      entries,
+      expenses: bundle.ledger.expenses,
+      excludedDnis: Array.from(excludedSet),
+    };
+  }
+
+  // Subsequent months replicate the roster automatically with $0, empty observations,
+  // unchecked reminder, preserving SUSPENDE as-is and leaving active rows in PENDIENTE
+  // until their due date arrives (then transitions to DEBE automatically).
   const entries: Record<string, MonthlyLedgerEntry> = {};
 
   for (const c of clients) {
-    const dueDay = c.dueDay || 10;
-    const isDueNow = shouldAutoMarkDebe(monthKey, dueDay);
-    const cfStatus = mapPaymentStatusToCashflow(c.paymentStatus);
-    const autoStatus: CashflowStatus =
-      cfStatus === 'PAGO'
-        ? 'PAGO'
-        : isDueNow
-        ? 'DEBE'
-        : cfStatus === 'SUSPENDE'
-        ? 'SUSPENDE'
-        : 'PENDIENTE';
+    if (excludedSet.has(c.dni)) continue;
+    const prevEntry = options.prevLedger?.entries?.[c.dni];
+    const wasSuspended = prevEntry ? prevEntry.status === 'SUSPENDE' : c.active === false;
+    const dueDay = c.dueDay || prevEntry?.dueDay || 10;
+    const isDueNow = !wasSuspended && shouldAutoMarkDebe(monthKey, dueDay, referenceDate);
 
     entries[c.dni] = {
       dni: c.dni,
       clientName: c.fullName,
       phone: phones[c.dni] || '',
       dueDay,
-      status: autoStatus,
+      status: wasSuspended ? 'SUSPENDE' : isDueNow ? 'DEBE' : 'PENDIENTE',
       cashAmount: 0,
       transferAmount: 0,
       observations: '',
-      modality: c.planName.toLowerCase().includes('funcional')
-        ? 'Funcional grupal'
-        : 'Semipersonalizado 3x',
       reminderSent: false,
-      manuallySet: cfStatus === 'PAGO',
+      manuallySet: wasSuspended,
     };
   }
 
@@ -706,6 +778,7 @@ export function buildInitialMonthlyLedger(
     monthLabel,
     entries,
     expenses: [],
+    excludedDnis: Array.from(excludedSet),
   };
 }
 

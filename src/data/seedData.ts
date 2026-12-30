@@ -1,3 +1,4 @@
+import { buildDedupedDecemberBundle } from './decemberRosterImport';
 import {
   AttendanceRecord,
   ClientContact,
@@ -14,23 +15,26 @@ export const BLOCK_COLORS = {
   B4: '#B45309',
 } as const;
 
-export const SEED_CLIENTS: ClientProfile[] = [
-  {
-    dni: '40123456',
-    fullName: 'Martina Kirchner',
-    planName: 'Planificación 6 · Fuerza e Hipertrofia',
-    planNumber: 6,
-    cycleLabel: 'Diciembre 2026 - Enero 2027',
-    objective: 'Fuerza base de cadena posterior, estabilidad unilateral y potencia',
-    coachName: 'Gonza Bonnano',
-    active: true,
-    monthlyFee: 45000,
-    currency: 'ARS',
-    dueDay: 10,
-    nextDueDate: '2027-01-10',
-    paymentStatus: 'al_dia',
-    updatedAt: '2026-12-26T09:00:00.000Z',
-  },
+const MARTINA_BASE: ClientProfile = {
+  dni: '40123456',
+  fullName: 'Martina Kirchner',
+  planName: 'Planificación 6 · Fuerza e Hipertrofia',
+  planNumber: 6,
+  cycleLabel: 'Diciembre 2026 - Enero 2027',
+  objective: 'Fuerza base de cadena posterior, estabilidad unilateral y potencia',
+  coachName: 'Gonza Bonnano',
+  active: true,
+  monthlyFee: 65000,
+  currency: 'ARS',
+  dueDay: 10,
+  nextDueDate: '2027-01-10',
+  paymentStatus: 'al_dia',
+  updatedAt: '2026-12-26T09:00:00.000Z',
+};
+
+const DECEMBER_SEED_BUNDLE = buildDedupedDecemberBundle([MARTINA_BASE]);
+
+export const LEGACY_DEMO_CLIENTS: ClientProfile[] = [
   {
     dni: '38456789',
     fullName: 'Lucas Fernández',
@@ -65,60 +69,66 @@ export const SEED_CLIENTS: ClientProfile[] = [
   },
 ];
 
+export const SEED_CLIENTS: ClientProfile[] = DECEMBER_SEED_BUNDLE.clients;
+
+const DECEMBER_CONTACT_MAP = new Map(
+  DECEMBER_SEED_BUNDLE.contacts.map((ct) => [ct.dni, ct]),
+);
+
 export const SEED_CONTACTS: ClientContact[] = [
   {
     dni: '40123456',
-    email: 'martina.kirchner@ejemplo.com',
-    phone: '+54 9 11 5555-0192',
-    emergencyContact: 'Sofía Kirchner · +54 9 11 5555-0110',
+    email: '',
+    phone: '',
+    emergencyContact: '',
     notes: 'Progresar en Hip Thrust apretando arriba sin hiperextender lumbar.',
   },
-  {
-    dni: '38456789',
-    email: 'lucas.fernandez@ejemplo.com',
-    phone: '+54 9 11 5555-0244',
-    emergencyContact: 'Marcos Fernández · +54 9 11 5555-0211',
-    notes: 'Priorizar movilidad de tobillo antes de sentadilla.',
-  },
-  {
-    dni: '42891034',
-    email: 'camila.rossi@ejemplo.com',
-    phone: '+54 9 11 5555-0381',
-    emergencyContact: 'Valentina Rossi · +54 9 11 5555-0318',
-    notes: 'Avisar por cuota pendiente de diciembre.',
-  },
-];
+  ...DECEMBER_SEED_BUNDLE.contacts.filter((c) => c.dni !== '40123456'),
+].map((c) => {
+  const extra = DECEMBER_CONTACT_MAP.get(c.dni);
+  return extra?.notes && !c.notes ? { ...c, notes: extra.notes } : c;
+});
+
+const DECEMBER_PAYMENTS_BY_DNI: Record<string, PaymentRecord[]> = {};
+for (const pay of DECEMBER_SEED_BUNDLE.payments) {
+  if (pay.dni === '40123456') continue;
+  if (!DECEMBER_PAYMENTS_BY_DNI[pay.dni]) DECEMBER_PAYMENTS_BY_DNI[pay.dni] = [];
+  DECEMBER_PAYMENTS_BY_DNI[pay.dni].push(pay);
+}
+
+const martinaDecPayment = DECEMBER_SEED_BUNDLE.payments.find((p) => p.dni === '40123456');
 
 export const SEED_PAYMENTS: Record<string, PaymentRecord[]> = {
+  ...DECEMBER_PAYMENTS_BY_DNI,
   '40123456': [
     {
-      id: 'pay_2027_01',
+      id: 'pay_40123456_2027_01',
       dni: '40123456',
       period: 'Enero 2027',
-      amount: 45000,
+      amount: 65000,
       currency: 'ARS',
       dueDate: '2027-01-10',
       status: 'pendiente',
       method: '',
       receiptNote: 'Próximo vencimiento mensual',
     },
-    {
-      id: 'pay_2026_12',
+    martinaDecPayment || {
+      id: 'pay_40123456_2026_12',
       dni: '40123456',
       period: 'Diciembre 2026',
-      amount: 45000,
+      amount: 65000,
       currency: 'ARS',
       dueDate: '2026-12-10',
-      paidDate: '2026-12-08',
+      paidDate: '2026-12-10',
       status: 'pagado',
       method: 'Transferencia',
-      receiptNote: 'Comprobante #RTC-1208',
+      receiptNote: 'Recordatorio enviado',
     },
     {
       id: 'pay_2026_11',
       dni: '40123456',
       period: 'Noviembre 2026',
-      amount: 42000,
+      amount: 60000,
       currency: 'ARS',
       dueDate: '2026-11-10',
       paidDate: '2026-11-09',
@@ -130,7 +140,7 @@ export const SEED_PAYMENTS: Record<string, PaymentRecord[]> = {
       id: 'pay_2026_10',
       dni: '40123456',
       period: 'Octubre 2026',
-      amount: 42000,
+      amount: 55000,
       currency: 'ARS',
       dueDate: '2026-10-10',
       paidDate: '2026-10-10',

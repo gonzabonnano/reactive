@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ChevronRight,
+  Clock,
   CreditCard,
   Flame,
   Home,
@@ -30,6 +32,7 @@ import {
   saveClientAvatarToD1,
 } from './lib/adminStore';
 import { toLocalIsoDate } from './lib/attendanceUtils';
+import { daysUntilDate, formatDateEs } from './lib/utils';
 import {
   checkCloudConnection,
   DataSourceMode,
@@ -714,9 +717,57 @@ function AppContent() {
           </div>
         )}
 
-        {/* Student Home ("Casita"): Membership Card + Quick Menu Grid */}
+        {/* Student Home ("Casita"): Due Alert (only 5d before / overdue) + Membership Card + Quick Menu Grid */}
         {activeTab === 'inicio' && (
           <div className="space-y-5">
+            {client.active !== false &&
+              (client.paymentStatus === 'por_vencer' || client.paymentStatus === 'vencido') && (() => {
+                const daysLeft = daysUntilDate(client.nextDueDate);
+                const isOverdue = client.paymentStatus === 'vencido';
+                return (
+                  <div
+                    role="status"
+                    className={`no-print rounded-[5px] border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+                      isOverdue
+                        ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                        : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {isOverdue ? (
+                        <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" />
+                      ) : (
+                        <Clock className="w-4 h-4 mt-0.5 shrink-0 text-[#D97706]" />
+                      )}
+                      <div className="text-xs leading-relaxed">
+                        <strong className="font-bold">
+                          {isOverdue ? 'Tu cuota está vencida' : 'Tu cuota está por vencer'}
+                        </strong>
+                        {' · '}
+                        {isOverdue
+                          ? daysLeft === 0
+                            ? `Vence hoy (${formatDateEs(client.nextDueDate)}).`
+                            : `Venció el ${formatDateEs(client.nextDueDate)}.`
+                          : `Vence el ${formatDateEs(client.nextDueDate)} (en ${daysLeft} ${
+                              daysLeft === 1 ? 'día' : 'días'
+                            }).`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('pagos')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-[4px] whitespace-nowrap shrink-0 transition-colors ${
+                        isOverdue
+                          ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                          : 'bg-[#D97706] text-white hover:bg-[#B45309]'
+                      }`}
+                    >
+                      Ver pagos
+                    </button>
+                  </div>
+                );
+              })()}
+
             <MembershipCard
               client={client}
               avatarUrl={avatarUrl}

@@ -14,6 +14,7 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { loadClientPhones, saveClientPhone } from '../lib/adminStore';
 import { getClientContact, upsertClient } from '../lib/gymService';
@@ -305,7 +306,7 @@ export const StudentSettingsMenu: React.FC<StudentSettingsMenuProps> = ({
                   {client.fullName}
                 </p>
                 <p className="text-[11px] font-mono tabular-nums text-neutral-400">
-                  DNI {client.dni}
+                  {isProvisoryDni(client.dni) ? 'Sin DNI asignado' : `DNI ${client.dni}`}
                 </p>
               </div>
             </button>

@@ -4,10 +4,12 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   UserCheck,
   X,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { loadClientAvatar, loadClientPhones } from '../lib/adminStore';
 import { cleanDni, formatDateEs, getPaymentStatusLabel } from '../lib/utils';
 import { ClientProfile, PaymentStatus } from '../types';
@@ -45,6 +47,7 @@ interface CoachClientsDirectoryProps {
   ) => Promise<void>;
   onOpenClientByDni: (dni: string) => void;
   onPlanClientRoutine: (dni: string) => void;
+  onSyncDecemberRoster?: () => Promise<void>;
 }
 
 export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
@@ -55,6 +58,7 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
   onUpdateClientBasics,
   onOpenClientByDni,
   onPlanClientRoutine,
+  onSyncDecemberRoster,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ClientDirectoryFilter>(initialFilter);
@@ -103,10 +107,12 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
       if (statusFilter === 'vencido' && (!c.active || c.paymentStatus !== 'vencido')) return false;
 
       if (!q) return true;
-      const phone = clientPhones[c.dni] || '';
+      const rawPhone = clientPhones[c.dni] || '';
+      const phone = /^\+54\s*9\s*11\s*5555-/.test(rawPhone) ? '' : rawPhone;
+      const matchesDni = !isProvisoryDni(c.dni) && c.dni.includes(q);
       return (
         c.fullName.toLowerCase().includes(q) ||
-        c.dni.includes(q) ||
+        matchesDni ||
         c.planName.toLowerCase().includes(q) ||
         phone.includes(q)
       );
@@ -132,9 +138,11 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
   };
 
   const openEditModal = (c: ClientProfile) => {
+    const rawPhone = clientPhones[c.dni] || '';
+    const cleanPhone = /^\+54\s*9\s*11\s*5555-/.test(rawPhone) ? '' : rawPhone;
     setEditingClient(c);
     setEditName(c.fullName);
-    setEditPhone(clientPhones[c.dni] || '');
+    setEditPhone(cleanPhone);
     setEditFee(String(c.monthlyFee));
     setEditPlan(c.planName);
     setEditDueDay(String(c.dueDay || 10));
@@ -217,6 +225,19 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
             ))}
           </div>
 
+          {onSyncDecemberRoster && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void onSyncDecemberRoster()}
+              title="Sincronizar padrón y pagos de Diciembre sin duplicados"
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-neutral-300 bg-white hover:border-[#005cf8] hover:text-[#005cf8] text-xs font-semibold text-neutral-700 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Importar Diciembre (123)
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowCreate((v) => !v)}
@@ -249,11 +270,10 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <input
               type="text"
-              required
               inputMode="numeric"
               value={newDni}
               onChange={(e) => setNewDni(cleanDni(e.target.value))}
-              placeholder="DNI (ej: 39111222)"
+              placeholder="DNI (opcional por ahora)"
               className="h-10 px-3 border border-neutral-300 text-sm font-mono focus:outline-none focus:border-[#005cf8]"
             />
             <input
@@ -325,9 +345,11 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
                 </tr>
               ) : (
                 filteredClients.map((c) => {
-                  const phone = clientPhones[c.dni] || '';
+                  const rawPhone = clientPhones[c.dni] || '';
+                  const phone = /^\+54\s*9\s*11\s*5555-/.test(rawPhone) ? '' : rawPhone;
                   const digits = phone.replace(/[^\d]/g, '');
                   const avatarSrc = c.avatarUrl || loadClientAvatar(c.dni);
+                  const hasVisibleDni = !isProvisoryDni(c.dni);
                   return (
                     <tr key={c.dni} className="hover:bg-neutral-50 transition-colors">
                       <td className="py-3 px-4">
@@ -347,10 +369,13 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
                             <div className="font-semibold text-sm text-[#111315] truncate">
                               {c.fullName}
                             </div>
-                            <div className="text-[11px] font-mono tabular-nums text-neutral-500 mt-0.5 truncate">
-                              DNI {c.dni}
-                              {phone ? ` · ${phone}` : ''}
-                            </div>
+                            {(hasVisibleDni || phone) && (
+                              <div className="text-[11px] font-mono tabular-nums text-neutral-500 mt-0.5 truncate">
+                                {hasVisibleDni ? `DNI ${c.dni}` : ''}
+                                {hasVisibleDni && phone ? ' · ' : ''}
+                                {phone}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -434,7 +459,9 @@ export const CoachClientsDirectory: React.FC<CoachClientsDirectoryProps> = ({
                   Editar alumno
                 </h4>
                 <p className="text-[11px] font-mono text-neutral-400">
-                  DNI {editingClient.dni}
+                  {isProvisoryDni(editingClient.dni)
+                    ? 'Sin DNI asignado'
+                    : `DNI ${editingClient.dni}`}
                 </p>
               </div>
               <button

@@ -6,6 +6,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { buildInitialMonthlyLedger, loadClientPhones } from '../lib/adminStore';
 import { formatCurrency, getPaymentStatusLabel } from '../lib/utils';
 import { ClientProfile, MonthlyLedger } from '../types';
@@ -98,10 +99,12 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
     if (!q) return [];
     return clients
       .filter((c) => {
-        const phone = clientPhones[c.dni] || '';
+        const rawPhone = clientPhones[c.dni] || '';
+        const phone = /^\+54\s*9\s*11\s*5555-/.test(rawPhone) ? '' : rawPhone;
+        const matchDni = !isProvisoryDni(c.dni) && c.dni.includes(q);
         return (
           c.fullName.toLowerCase().includes(q) ||
-          c.dni.includes(q) ||
+          matchDni ||
           c.planName.toLowerCase().includes(q) ||
           phone.includes(q)
         );
@@ -201,7 +204,8 @@ export const CoachOverviewDashboard: React.FC<CoachOverviewDashboardProps> = ({
                       {c.fullName}
                     </p>
                     <p className="text-xs text-neutral-500 tabular-nums">
-                      DNI {c.dni} · {getPaymentStatusLabel(c.paymentStatus)}
+                      {!isProvisoryDni(c.dni) ? `DNI ${c.dni} · ` : ''}
+                      {getPaymentStatusLabel(c.paymentStatus)}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

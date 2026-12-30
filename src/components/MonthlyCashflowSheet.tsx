@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   MessageCircle,
+  MessageSquarePlus,
   Pencil,
   Plus,
   Search,
@@ -12,9 +13,12 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import {
   buildInitialMonthlyLedger,
+  loadClientPhones,
   mapCashflowStatusToPaymentStatus,
+  normalizeLedgerStatusesForDate,
   saveClientPhone,
 } from '../lib/adminStore';
 import {
@@ -32,13 +36,22 @@ import {
   PaymentStatus,
 } from '../types';
 import { GoogleSheetsSyncBar } from './GoogleSheetsSyncBar';
+import {
+  WhatsAppImportApplyItem,
+  WhatsAppImportModal,
+} from './WhatsAppImportModal';
 
 interface MonthlyCashflowSheetProps {
   clients: ClientProfile[];
   onSyncClientStatus: (
     dni: string,
     status: PaymentStatus,
-    paymentDetails?: { amount?: number; method?: string; periodKey?: string },
+    paymentDetails?: {
+      amount?: number;
+      method?: string;
+      periodKey?: string;
+      cashflowStatus?: CashflowStatus;
+    },
   ) => Promise<void>;
   onUpdateClientBasics: (
     dni: string,
@@ -52,6 +65,7 @@ interface MonthlyCashflowSheetProps {
   ) => Promise<void>;
   onOpenClientByDni: (dni: string) => void;
   onToggleNewClient: () => void;
+  ledgerRefreshKey?: number;
 }
 
 const MONTH_OPTIONS = [
@@ -67,6 +81,12 @@ function cleanWhatsAppPhone(raw: string): string {
   return raw.replace(/[^\d]/g, '');
 }
 
+function sanitizePhone(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || /^\+54\s*9\s*11\s*5555-/.test(trimmed)) return '';
+  return trimmed;
+}
+
 const CASHFLOW_MONTH_KEY = 'rtc_cashflow_month_idx_v1';
 
 export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
@@ -75,6 +95,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   onUpdateClientBasics,
   onOpenClientByDni,
   onToggleNewClient,
+  ledgerRefreshKey = 0,
 }) => {
   const [monthIdx, setMonthIdx] = useState<number>(() => {
     try {
@@ -115,68 +136,130 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const [editPlan, setEditPlan] = useState('');
   const [editDueDay, setEditDueDay] = useState('10');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmRemoveFromTable, setConfirmRemoveFromTable] = useState(false);
+  const [showExcludedDrawer, setShowExcludedDrawer] = useState(false);
+  const [showWhatsAppImport, setShowWhatsAppImport] = useState(false);
 
   // Merge roster changes without wiping already loaded entries (including imported sheet rows)
   useEffect(() => {
     const base = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
     setLedger((prev) => {
-      if (prev.monthKey !== activeMonth.key) return base;
-      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...base.entries };
+      if (prev.monthKey !== activeMonth.key) {
+        return normalizeLedgerStatusesForDate(base);
+      }
+      const excludedSet = new Set(prev.excludedDnis || []);
+      const mergedEntries: Record<string, MonthlyLedgerEntry> = {};
+      for (const [dni, baseEntry] of Object.entries(base.entries)) {
+        if (!excludedSet.has(dni)) {
+          mergedEntries[dni] = baseEntry;
+        }
+      }
       for (const [dni, existingEntry] of Object.entries(prev.entries)) {
+        if (excludedSet.has(dni)) continue;
+        const cleanPhone = sanitizePhone(existingEntry.phone);
         if (mergedEntries[dni]) {
           mergedEntries[dni] = {
             ...mergedEntries[dni],
             ...existingEntry,
+            phone: cleanPhone,
             clientName: mergedEntries[dni].clientName,
             dueDay: mergedEntries[dni].dueDay,
           };
         } else {
-          mergedEntries[dni] = existingEntry;
+          mergedEntries[dni] = {
+            ...existingEntry,
+            phone: cleanPhone,
+          };
         }
       }
-      return {
+      return normalizeLedgerStatusesForDate({
         ...prev,
         entries: mergedEntries,
-      };
+        excludedDnis: Array.from(excludedSet),
+      });
     });
   }, [activeMonth.key, activeMonth.label, clients]);
 
   // Fetch authoritative monthly ledger from Cloudflare D1 (/api/pagos) when switching month
   useEffect(() => {
     let cancelled = false;
+    const prevMonth = monthIdx > 0 ? MONTH_OPTIONS[monthIdx - 1] : null;
     const base = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
-    setLedger(base);
-    void fetchMonthlyLedgerFromD1(activeMonth.key).then((remote) => {
+    setLedger(normalizeLedgerStatusesForDate(base));
+    setShowExcludedDrawer(false);
+
+    void Promise.all([
+      fetchMonthlyLedgerFromD1(activeMonth.key),
+      prevMonth ? fetchMonthlyLedgerFromD1(prevMonth.key) : Promise.resolve(null),
+    ]).then(([remote, prevRemote]) => {
       if (cancelled) return;
-      const currentBase = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients);
+      const effectiveExcluded = remote
+        ? Array.isArray(remote.excludedDnis)
+          ? remote.excludedDnis
+          : []
+        : Array.isArray(prevRemote?.excludedDnis)
+        ? prevRemote.excludedDnis
+        : [];
+      const currentBase = buildInitialMonthlyLedger(activeMonth.key, activeMonth.label, clients, {
+        prevLedger: prevRemote,
+        excludedDnis: effectiveExcluded,
+      });
+
       if (!remote) {
-        setLedger(currentBase);
+        setLedger(normalizeLedgerStatusesForDate(currentBase));
         return;
       }
-      const mergedEntries: Record<string, MonthlyLedgerEntry> = { ...currentBase.entries };
+
+      const excludedSet = new Set(effectiveExcluded);
+      const mergedEntries: Record<string, MonthlyLedgerEntry> = {};
+      for (const [dni, entry] of Object.entries(currentBase.entries)) {
+        if (!excludedSet.has(dni)) {
+          mergedEntries[dni] = entry;
+        }
+      }
       for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
+        if (excludedSet.has(dni)) continue;
         const clientMeta = currentBase.entries[dni];
-        mergedEntries[dni] = {
+        const cleanPhone = sanitizePhone(remoteEntry.phone);
+        const merged: MonthlyLedgerEntry = {
           ...(clientMeta || remoteEntry),
           ...remoteEntry,
+          phone: cleanPhone,
           clientName: clientMeta?.clientName || remoteEntry.clientName,
           dueDay: clientMeta?.dueDay || remoteEntry.dueDay,
         };
+        // Keep unedited SUSPENDE rows carried over from previous month if remote snapshot was still empty PENDIENTE
+        const prevStatus = prevRemote?.entries?.[dni]?.status;
+        if (
+          activeMonth.key !== '2026-12' &&
+          merged.status === 'PENDIENTE' &&
+          !merged.manuallySet &&
+          !merged.observations &&
+          (Number(merged.cashAmount) || 0) === 0 &&
+          (Number(merged.transferAmount) || 0) === 0 &&
+          prevStatus === 'SUSPENDE'
+        ) {
+          merged.status = 'SUSPENDE';
+          merged.manuallySet = true;
+        }
+        mergedEntries[dni] = merged;
       }
-      const next: MonthlyLedger = {
+
+      const next: MonthlyLedger = normalizeLedgerStatusesForDate({
         monthKey: activeMonth.key,
         monthLabel: activeMonth.label,
         entries: mergedEntries,
         expenses: Array.isArray(remote.expenses) ? remote.expenses : currentBase.expenses,
+        excludedDnis: Array.from(excludedSet),
         updatedAt: remote.updatedAt,
-      };
+      });
       setLedger(next);
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeMonth.key, activeMonth.label]);
+  }, [activeMonth.key, activeMonth.label, monthIdx, ledgerRefreshKey]);
 
   const flushLedgerToD1 = (
     next: MonthlyLedger,
@@ -263,18 +346,28 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         window.clearTimeout(paymentTimerRef.current[dni]);
       }
       if (syncStatus) {
-        void onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus), {
-          amount,
-          method,
-          periodKey: activeMonth.key,
-        });
-      } else {
-        paymentTimerRef.current[dni] = window.setTimeout(() => {
-          void onSyncClientStatus(dni, mapCashflowStatusToPaymentStatus(nextStatus), {
+        void onSyncClientStatus(
+          dni,
+          mapCashflowStatusToPaymentStatus(nextStatus, current.dueDay, activeMonth.key),
+          {
             amount,
             method,
             periodKey: activeMonth.key,
-          });
+            cashflowStatus: nextStatus,
+          },
+        );
+      } else {
+        paymentTimerRef.current[dni] = window.setTimeout(() => {
+          void onSyncClientStatus(
+            dni,
+            mapCashflowStatusToPaymentStatus(nextStatus, current.dueDay, activeMonth.key),
+            {
+              amount,
+              method,
+              periodKey: activeMonth.key,
+              cashflowStatus: nextStatus,
+            },
+          );
         }, 450);
       }
     }
@@ -283,11 +376,56 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const openQuickEdit = (entry: MonthlyLedgerEntry) => {
     const client = clients.find((c) => c.dni === entry.dni);
     setEditingEntry(entry);
+    setConfirmRemoveFromTable(false);
     setEditName(client?.fullName || entry.clientName);
-    setEditPhone(entry.phone || '');
+    setEditPhone(sanitizePhone(entry.phone));
     setEditFee(String(client?.monthlyFee ?? 60000));
-    setEditPlan(client?.planName || entry.modality || '');
+    setEditPlan(client?.planName || '');
     setEditDueDay(String(client?.dueDay || entry.dueDay || 10));
+  };
+
+  const handleRemoveFromTable = () => {
+    if (!editingEntry) return;
+    const dni = editingEntry.dni;
+    const nextEntries = { ...ledger.entries };
+    delete nextEntries[dni];
+    const nextExcluded = Array.from(new Set([...(ledger.excludedDnis || []), dni]));
+    const next: MonthlyLedger = {
+      ...ledger,
+      entries: nextEntries,
+      excludedDnis: nextExcluded,
+    };
+    persist(next, true, 'PUT');
+    setConfirmRemoveFromTable(false);
+    setEditingEntry(null);
+  };
+
+  const handleRestoreToTable = (dni: string) => {
+    const client = clients.find((c) => c.dni === dni);
+    if (!client) return;
+    const phones = loadClientPhones();
+    const nextExcluded = (ledger.excludedDnis || []).filter((id) => id !== dni);
+    const restoredEntry: MonthlyLedgerEntry = {
+      dni: client.dni,
+      clientName: client.fullName,
+      phone: sanitizePhone(phones[client.dni] || ''),
+      dueDay: client.dueDay || 10,
+      status: client.active === false ? 'SUSPENDE' : 'PENDIENTE',
+      cashAmount: 0,
+      transferAmount: 0,
+      observations: '',
+      reminderSent: false,
+      manuallySet: client.active === false,
+    };
+    const next = normalizeLedgerStatusesForDate({
+      ...ledger,
+      excludedDnis: nextExcluded,
+      entries: {
+        ...ledger.entries,
+        [dni]: restoredEntry,
+      },
+    });
+    persist(next, true, 'PUT');
   };
 
   const handleSaveQuickEdit = async (e: React.FormEvent) => {
@@ -310,7 +448,6 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         clientName: editName.trim(),
         phone: editPhone.trim(),
         dueDay: dueDayNum,
-        modality: editPlan.trim() || editingEntry.modality,
       });
       setEditingEntry(null);
     } finally {
@@ -365,6 +502,82 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
     }
   };
 
+  const handleApplyWhatsAppPayments = async (
+    items: WhatsAppImportApplyItem[],
+    addToExisting: boolean,
+  ) => {
+    if (items.length === 0) return;
+
+    const phones = loadClientPhones();
+    const excludedSet = new Set(ledger.excludedDnis || []);
+    const nextEntries: Record<string, MonthlyLedgerEntry> = { ...ledger.entries };
+    const touchedDnis: string[] = [];
+
+    for (const item of items) {
+      const existing = nextEntries[item.dni];
+      const client = clients.find((c) => c.dni === item.dni);
+      if (!existing && !client) continue;
+
+      excludedSet.delete(item.dni);
+      const baseCash = addToExisting ? Number(existing?.cashAmount) || 0 : 0;
+      const baseTransfer = addToExisting ? Number(existing?.transferAmount) || 0 : 0;
+      const nextCash = Math.max(0, baseCash + (Number(item.cashAmount) || 0));
+      const nextTransfer = Math.max(0, baseTransfer + (Number(item.transferAmount) || 0));
+
+      const obsParts = addToExisting
+        ? [existing?.observations?.trim(), item.observations.trim()].filter(Boolean)
+        : [item.observations.trim() || existing?.observations?.trim()].filter(Boolean);
+      const nextObs = Array.from(new Set(obsParts)).join(' · ');
+
+      const nextStatus: CashflowStatus =
+        nextCash + nextTransfer > 0 && item.status !== 'SUSPENDE'
+          ? 'PAGO'
+          : item.status;
+
+      nextEntries[item.dni] = {
+        dni: item.dni,
+        clientName: client?.fullName || existing?.clientName || item.dni,
+        phone: sanitizePhone(existing?.phone || phones[item.dni] || ''),
+        dueDay: client?.dueDay || existing?.dueDay || 10,
+        status: nextStatus,
+        cashAmount: nextCash,
+        transferAmount: nextTransfer,
+        observations: nextObs,
+        reminderSent: existing?.reminderSent ?? false,
+        manuallySet: true,
+      };
+      touchedDnis.push(item.dni);
+    }
+
+    const nextLedger = normalizeLedgerStatusesForDate({
+      ...ledger,
+      entries: nextEntries,
+      excludedDnis: Array.from(excludedSet),
+    });
+    persist(nextLedger, true, 'PUT');
+
+    for (const dni of touchedDnis) {
+      const entry = nextEntries[dni];
+      if (!entry) continue;
+      const methodParts: string[] = [];
+      if (entry.cashAmount > 0) methodParts.push('Efectivo');
+      if (entry.transferAmount > 0) methodParts.push('Transferencia');
+      const totalAmt = entry.cashAmount + entry.transferAmount;
+      await onSyncClientStatus(
+        dni,
+        mapCashflowStatusToPaymentStatus(entry.status, entry.dueDay, activeMonth.key),
+        {
+          amount: totalAmt > 0 ? totalAmt : undefined,
+          method:
+            methodParts.join(' + ') ||
+            (entry.status === 'PAGO' ? 'WhatsApp REACTIVE' : ''),
+          periodKey: activeMonth.key,
+          cashflowStatus: entry.status,
+        },
+      ).catch(() => undefined);
+    }
+  };
+
   const handleRemoveExpense = (id: string) => {
     const next: MonthlyLedger = {
       ...ledger,
@@ -405,12 +618,11 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return allEntries;
-    return allEntries.filter(
-      (e) =>
-        e.clientName.toLowerCase().includes(q) ||
-        e.dni.includes(q) ||
-        (e.phone || '').includes(q),
-    );
+    return allEntries.filter((e) => {
+      const visibleDni = !isProvisoryDni(e.dni) && e.dni.includes(q);
+      const visiblePhone = sanitizePhone(e.phone).toLowerCase().includes(q);
+      return e.clientName.toLowerCase().includes(q) || visibleDni || visiblePhone;
+    });
   }, [allEntries, searchQuery]);
 
   const groupedByDueDay = useMemo(() => {
@@ -603,18 +815,6 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         )}
       </section>
 
-      {/* Google Sheets Two-Way Sync Integration */}
-      <GoogleSheetsSyncBar
-        ledger={ledger}
-        clients={clients}
-        changeVersion={sheetsChangeVersion}
-        onImportFromSheet={handleImportFromSheet}
-        onSelectMonthKey={(monthKey) => {
-          const idx = MONTH_OPTIONS.findIndex((m) => m.key === monthKey);
-          if (idx >= 0) setMonthIdx(idx);
-        }}
-      />
-
       {/* Search & Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
@@ -641,6 +841,14 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowWhatsAppImport(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534] transition-colors"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            Cargar desde WhatsApp
+          </button>
+          <button
+            type="button"
             onClick={() => setShowExpenses((v) => !v)}
             className="px-3 py-2 border border-neutral-300 bg-white text-xs font-medium text-neutral-700 hover:border-[#111315]"
           >
@@ -657,17 +865,53 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         </div>
       </div>
 
-      {/* Live filter hint */}
-      <p className="text-[11px] text-neutral-500">
-        {searchQuery
-          ? `Mostrando ${filteredEntries.length} de ${allEntries.length} clientes.`
-          : 'Cada mes nuevo copia automáticamente la lista en 0 y pasa a DEBE al llegar el día de vencimiento (si no lo editás manualmente).'}
-      </p>
+      {/* Live filter hint & excluded students restore option */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500">
+        <p>
+          {searchQuery
+            ? `Mostrando ${filteredEntries.length} de ${allEntries.length} clientes.`
+            : 'Cada mes replica automáticamente en $0 y PENDIENTE (mantiene SUSPENDE). Al llegar el vencimiento pasa a DEBE salvo pago.'}
+        </p>
+        {(ledger.excludedDnis?.length || 0) > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowExcludedDrawer((v) => !v)}
+            className="text-[11px] font-medium text-[#005cf8] hover:underline whitespace-nowrap"
+          >
+            {showExcludedDrawer
+              ? 'Ocultar quitados'
+              : `${ledger.excludedDnis!.length} quitado(s) de esta tabla · Restaurar`}
+          </button>
+        )}
+      </div>
+
+      {showExcludedDrawer && (ledger.excludedDnis?.length || 0) > 0 && (
+        <div className="bg-neutral-50 border border-neutral-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-neutral-600 font-medium">
+            Quitados de {activeMonth.label} (siguen guardados en Alumnos):
+          </span>
+          {ledger.excludedDnis!.map((dni) => {
+            const c = clients.find((item) => item.dni === dni);
+            if (!c) return null;
+            return (
+              <button
+                key={dni}
+                type="button"
+                onClick={() => handleRestoreToTable(dni)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-neutral-300 hover:border-[#005cf8] hover:text-[#005cf8] text-neutral-800 font-medium"
+              >
+                <Plus className="w-3 h-3" />
+                {c.fullName}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Excel-Style Spreadsheet Table */}
       <section className="bg-white border border-neutral-900 overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[980px] text-xs">
+          <table className="w-full text-left border-collapse min-w-[840px] text-xs">
             <thead>
               <tr className="bg-[#0A0A0C] text-white font-bold uppercase tracking-wider text-[11px]">
                 <th className="py-2.5 px-2 text-center w-12" title="Editar datos del alumno">
@@ -677,15 +921,14 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                 <th className="py-2.5 px-2 w-32 text-center">Estado</th>
                 <th className="py-2.5 px-2 w-28 text-right bg-[#4D7C0F]/90">Efectivo</th>
                 <th className="py-2.5 px-2 w-32 text-right bg-[#005cf8]">Transferencia</th>
-                <th className="py-2.5 px-3 min-w-[170px]">Observaciones</th>
-                <th className="py-2.5 px-3 min-w-[155px]">Modalidad</th>
+                <th className="py-2.5 px-3 min-w-[190px]">Observaciones</th>
                 <th className="py-2.5 px-2 w-52 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody>
               {groupedByDueDay.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-neutral-500">
+                  <td colSpan={7} className="py-10 text-center text-neutral-500">
                     No hay clientes que coincidan con &ldquo;{searchQuery}&rdquo;.
                   </td>
                 </tr>
@@ -695,7 +938,7 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                     {/* Signature Blue Date Separator Row */}
                     <tr className="bg-[#005cf8] text-white">
                       <td
-                        colSpan={8}
+                        colSpan={7}
                         className="py-1 px-3 font-mono font-bold text-xs tracking-wider"
                       >
                         Vence {dateLabel}
@@ -705,6 +948,8 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                     {rows.map((entry) => {
                       const obsAlert = /falta|debe|atras/i.test(entry.observations || '');
                       const hasRealDni = clients.some((c) => c.dni === entry.dni);
+                      const hasVisibleDni = hasRealDni && !isProvisoryDni(entry.dni);
+                      const visiblePhone = sanitizePhone(entry.phone);
                       return (
                         <tr
                           key={entry.dni}
@@ -726,10 +971,13 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                           {/* Client Name */}
                           <td className="py-1.5 px-3 bg-[#121417] text-white font-medium">
                             <div className="truncate">{entry.clientName}</div>
-                            <div className="text-[10px] font-mono text-neutral-400">
-                              {hasRealDni ? `DNI ${entry.dni}` : 'Importado de planilla'}
-                              {entry.phone ? ` · ${entry.phone}` : ''}
-                            </div>
+                            {(hasVisibleDni || visiblePhone) && (
+                              <div className="text-[10px] font-mono text-neutral-400">
+                                {hasVisibleDni ? `DNI ${entry.dni}` : ''}
+                                {hasVisibleDni && visiblePhone ? ' · ' : ''}
+                                {visiblePhone}
+                              </div>
+                            )}
                           </td>
 
                           {/* Status Colored Dropdown */}
@@ -811,19 +1059,6 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                             />
                           </td>
 
-                          {/* Modality */}
-                          <td className="p-0 bg-white border-l border-neutral-300">
-                            <input
-                              type="text"
-                              value={entry.modality || ''}
-                              onChange={(e) =>
-                                updateEntry(entry.dni, { modality: e.target.value })
-                              }
-                              placeholder="Modalidad..."
-                              className="w-full h-11 px-2.5 text-xs text-[#111315] placeholder:text-neutral-400 bg-transparent focus:outline-none focus:bg-neutral-50"
-                            />
-                          </td>
-
                           {/* Actions: Enviar recordatorio + WA Tilde + Ver ficha */}
                           <td className="py-1.5 px-2.5 bg-white border-l border-neutral-300 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
@@ -884,6 +1119,18 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
         </div>
       </section>
 
+      {/* Google Sheets Export / Import Section */}
+      <GoogleSheetsSyncBar
+        ledger={ledger}
+        clients={clients}
+        changeVersion={sheetsChangeVersion}
+        onImportFromSheet={handleImportFromSheet}
+        onSelectMonthKey={(monthKey) => {
+          const idx = MONTH_OPTIONS.findIndex((m) => m.key === monthKey);
+          if (idx >= 0) setMonthIdx(idx);
+        }}
+      />
+
       {/* Quick Edit Basic Student Data Floating Modal */}
       {editingEntry && (
         <div
@@ -904,9 +1151,10 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                   Edición rápida
                 </h4>
                 <p className="text-[11px] font-mono text-neutral-400">
-                  {clients.some((c) => c.dni === editingEntry.dni)
+                  {clients.some((c) => c.dni === editingEntry.dni) &&
+                  !isProvisoryDni(editingEntry.dni)
                     ? `DNI ${editingEntry.dni}`
-                    : 'Registro importado de planilla'}
+                    : 'Sin DNI asignado'}
                 </p>
               </div>
               <button
@@ -988,25 +1236,71 @@ export const MonthlyCashflowSheet: React.FC<MonthlyCashflowSheetProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100">
-                <button
-                  type="button"
-                  onClick={() => setEditingEntry(null)}
-                  className="px-3.5 py-2 text-xs font-medium text-neutral-600 hover:text-[#111315]"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEdit}
-                  className="px-4 py-2 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1]"
-                >
-                  {savingEdit ? 'Guardando...' : 'Guardar cambios'}
-                </button>
-              </div>
+              {confirmRemoveFromTable ? (
+                <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] space-y-2.5">
+                  <p className="text-xs text-[#991B1B] leading-relaxed">
+                    ¿Quitar a <strong>{editingEntry.clientName}</strong> solo de la tabla de pagos de{' '}
+                    <strong>{activeMonth.label}</strong>? El alumno, su rutina y todo su recorrido
+                    siguen guardados en la base de datos.
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveFromTable(false)}
+                      className="px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-[#111315]"
+                    >
+                      No, cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRemoveFromTable}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Sí, eliminar de tabla
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemoveFromTable(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Eliminar de tabla
+                  </button>
+                  <div className="flex items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setEditingEntry(null)}
+                      className="px-3.5 py-2 text-xs font-medium text-neutral-600 hover:text-[#111315]"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingEdit}
+                      className="px-4 py-2 bg-[#005cf8] text-white text-xs font-semibold hover:bg-[#004ad1]"
+                    >
+                      {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </form>
         </div>
+      )}
+      {showWhatsAppImport && (
+        <WhatsAppImportModal
+          monthLabel={activeMonth.label}
+          clients={clients}
+          currentLedger={ledger}
+          onClose={() => setShowWhatsAppImport(false)}
+          onApplyPayments={handleApplyWhatsAppPayments}
+        />
       )}
     </div>
   );

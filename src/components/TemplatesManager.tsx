@@ -9,6 +9,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   buildDefaultCover,
@@ -496,7 +497,7 @@ export const TemplatesManager: React.FC<TemplatesManagerProps> = ({
                   >
                     {clients.map((c) => (
                       <option key={c.dni} value={c.dni}>
-                        {c.fullName} · DNI {c.dni}
+                        {isProvisoryDni(c.dni) ? c.fullName : `${c.fullName} · DNI ${c.dni}`}
                       </option>
                     ))}
                   </select>

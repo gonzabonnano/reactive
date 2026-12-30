@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import {
   EVALUATION_PRESETS,
   loadClientEvaluations,
@@ -162,7 +163,7 @@ export const EvaluationsManager: React.FC<EvaluationsManagerProps> = ({
           >
             {clients.map((c) => (
               <option key={c.dni} value={c.dni}>
-                {c.fullName} · DNI {c.dni}
+                {isProvisoryDni(c.dni) ? c.fullName : `${c.fullName} · DNI ${c.dni}`}
               </option>
             ))}
           </select>

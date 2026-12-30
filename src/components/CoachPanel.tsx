@@ -17,6 +17,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { isProvisoryDni } from '../data/decemberRosterImport';
 import { SEED_ROUTINES } from '../data/seedData';
 import {
   authenticateCoach,
@@ -29,15 +30,19 @@ import {
   loadExerciseCatalog,
   loadLocalClients,
   loadTemplateFolders,
+  normalizeLedgerStatusesForDate,
   saveClientPhone,
   saveCoaches,
   saveExerciseCatalog,
 } from '../lib/adminStore';
+import { addOneMonthDueDateIso, makeMonthDueDateIso } from '../lib/paymentRules';
 import {
   clearClientWeightLogs,
+  DECEMBER_ROSTER_SYNC_FLAG,
   fetchMonthlyLedgerFromD1,
   listAllClients,
   saveClientRoutineDaysToD1,
+  syncDecemberRosterToD1AndLocal,
   upsertClient,
   upsertPayment,
 } from '../lib/gymService';
@@ -167,6 +172,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [currentLedger, setCurrentLedger] = useState<MonthlyLedger | null>(null);
+  const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   const [monthlySeries, setMonthlySeries] = useState<OverviewMonthSeriesPoint[]>([]);
   const [directoryFilter, setDirectoryFilter] = useState<ClientDirectoryFilter>('all');
   const [plannerClientDni, setPlannerClientDni] = useState<string | undefined>(undefined);
@@ -215,14 +221,59 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const refreshClients = useCallback(async () => {
     setLoading(true);
     try {
-      const cloudList = await listAllClients();
+      let cloudList = await listAllClients();
+      let alreadySynced = false;
+      try {
+        alreadySynced = localStorage.getItem(DECEMBER_ROSTER_SYNC_FLAG) === 'done';
+      } catch {
+        alreadySynced = false;
+      }
+      if (!alreadySynced || cloudList.length < 100) {
+        const res = await syncDecemberRosterToD1AndLocal(cloudList);
+        if (res.cloudSynced) {
+          cloudList = await listAllClients();
+        }
+        setCurrentLedger(res.ledger);
+        setLedgerRefreshKey((k) => k + 1);
+      }
       setClients([...cloudList].sort((a, b) => a.fullName.localeCompare(b.fullName)));
     } catch {
-      setClients(loadLocalClients());
+      const localList = loadLocalClients();
+      setClients(localList);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleManualSyncDecemberRoster = async () => {
+    setLoading(true);
+    setFeedback(null);
+    try {
+      const res = await syncDecemberRosterToD1AndLocal(clients);
+      if (res.cloudSynced) {
+        const refreshed = await listAllClients();
+        setClients([...refreshed].sort((a, b) => a.fullName.localeCompare(b.fullName)));
+      } else {
+        setClients(loadLocalClients());
+      }
+      setCurrentLedger(res.ledger);
+      setLedgerRefreshKey((k) => k + 1);
+      setFeedback({
+        type: 'ok',
+        text: `Padrón de Diciembre sincronizado: ${res.totalProfiles} perfiles (${res.matchedExisting} vinculados sin duplicar, ${res.createdNew} nuevos).`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'err',
+        text:
+          error instanceof Error
+            ? error.message.slice(0, 140)
+            : 'No se pudo importar el padrón de Diciembre.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (sessionReady && activeCoach) {
@@ -232,33 +283,50 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
 
   const refreshOverviewLedgers = useCallback(async (roster: ClientProfile[]) => {
     const activeMonth = OVERVIEW_MONTHS[0];
-    const results = await Promise.all(
-      OVERVIEW_MONTHS.map(async (m) => {
-        const remote = await fetchMonthlyLedgerFromD1(m.key).catch(() => null);
-        const base = buildInitialMonthlyLedger(m.key, m.label, roster);
-        if (!remote) {
-          return { meta: m, ledger: null as MonthlyLedger | null, fallbackBase: base };
-        }
-        const mergedEntries = { ...base.entries };
-        for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
-          const clientMeta = base.entries[dni];
-          mergedEntries[dni] = {
-            ...(clientMeta || remoteEntry),
-            ...remoteEntry,
-            clientName: clientMeta?.clientName || remoteEntry.clientName,
-            dueDay: clientMeta?.dueDay || remoteEntry.dueDay,
-          };
-        }
-        const merged: MonthlyLedger = {
-          monthKey: m.key,
-          monthLabel: m.label,
-          entries: mergedEntries,
-          expenses: Array.isArray(remote.expenses) ? remote.expenses : [],
-          updatedAt: remote.updatedAt,
-        };
-        return { meta: m, ledger: merged, fallbackBase: base };
-      }),
+    const remoteList = await Promise.all(
+      OVERVIEW_MONTHS.map((m) => fetchMonthlyLedgerFromD1(m.key).catch(() => null)),
     );
+
+    const results = OVERVIEW_MONTHS.map((m, idx) => {
+      const remote = remoteList[idx];
+      const prevRemote = idx > 0 ? remoteList[idx - 1] : null;
+      const excluded = remote?.excludedDnis || prevRemote?.excludedDnis || [];
+      const base = buildInitialMonthlyLedger(m.key, m.label, roster, {
+        prevLedger: prevRemote,
+        excludedDnis: excluded,
+      });
+      if (!remote) {
+        return {
+          meta: m,
+          ledger: null as MonthlyLedger | null,
+          fallbackBase: normalizeLedgerStatusesForDate(base),
+        };
+      }
+      const excludedSet = new Set(remote.excludedDnis || []);
+      const mergedEntries = {} as MonthlyLedger['entries'];
+      for (const [dni, baseEntry] of Object.entries(base.entries)) {
+        if (!excludedSet.has(dni)) mergedEntries[dni] = baseEntry;
+      }
+      for (const [dni, remoteEntry] of Object.entries(remote.entries || {})) {
+        if (excludedSet.has(dni)) continue;
+        const clientMeta = base.entries[dni];
+        mergedEntries[dni] = {
+          ...(clientMeta || remoteEntry),
+          ...remoteEntry,
+          clientName: clientMeta?.clientName || remoteEntry.clientName,
+          dueDay: clientMeta?.dueDay || remoteEntry.dueDay,
+        };
+      }
+      const merged = normalizeLedgerStatusesForDate({
+        monthKey: m.key,
+        monthLabel: m.label,
+        entries: mergedEntries,
+        expenses: Array.isArray(remote.expenses) ? remote.expenses : [],
+        excludedDnis: Array.from(excludedSet),
+        updatedAt: remote.updatedAt,
+      });
+      return { meta: m, ledger: merged, fallbackBase: normalizeLedgerStatusesForDate(base) };
+    });
 
     const decEntry = results.find((r) => r.meta.key === activeMonth.key);
     setCurrentLedger(decEntry?.ledger || decEntry?.fallbackBase || null);
@@ -341,10 +409,29 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
     dueDate: string;
     phone: string;
   }): Promise<boolean> => {
-    const dni = cleanDni(input.dni);
-    if (dni.length < 6 || !input.fullName.trim()) {
-      setFeedback({ type: 'err', text: 'Completá un DNI válido y el nombre del alumno.' });
+    const rawDni = cleanDni(input.dni);
+    if (rawDni.length > 0 && rawDni.length < 6) {
+      setFeedback({
+        type: 'err',
+        text: 'Si ingresás un DNI, debe tener al menos 6 dígitos (o dejalo vacío).',
+      });
       return false;
+    }
+    if (!input.fullName.trim()) {
+      setFeedback({ type: 'err', text: 'Completá el nombre del alumno.' });
+      return false;
+    }
+
+    let dni = rawDni;
+    if (!dni) {
+      let maxNum = 90010123;
+      for (const c of clients) {
+        if (/^9001\d{4}$/.test(c.dni)) {
+          const n = Number(c.dni);
+          if (n >= maxNum) maxNum = n + 1;
+        }
+      }
+      dni = String(maxNum);
     }
 
     setLoading(true);
@@ -384,7 +471,9 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
       onClientDataChanged?.(dni);
       setFeedback({
         type: 'ok',
-        text: `Alumno ${client.fullName} (DNI ${dni}) guardado en D1 con su rutina base.`,
+        text: isProvisoryDni(dni)
+          ? `Alumno ${client.fullName} guardado en D1 (sin DNI asignado) con su rutina base.`
+          : `Alumno ${client.fullName} (DNI ${dni}) guardado en D1 con su rutina base.`,
       });
       return true;
     } catch (error) {
@@ -419,21 +508,41 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   const handleSyncClientStatus = async (
     dni: string,
     nextStatus: PaymentStatus,
-    paymentDetails?: { amount?: number; method?: string; periodKey?: string },
+    paymentDetails?: {
+      amount?: number;
+      method?: string;
+      periodKey?: string;
+      cashflowStatus?: 'PAGO' | 'DEBE' | 'SUSPENDE' | 'PENDIENTE';
+    },
   ) => {
     const target = clients.find((c) => c.dni === dni);
     if (!target) return;
+    const now = new Date();
+    const ym =
+      paymentDetails?.periodKey ||
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [ymYear, ymMonth] = ym.split('-').map((n) => parseInt(n, 10) || 0);
+    const dueDay = target.dueDay || 10;
+    const dueIso =
+      ymYear && ymMonth ? makeMonthDueDateIso(ymYear, ymMonth, dueDay) : target.nextDueDate;
+    const nextDueIso =
+      paymentDetails?.cashflowStatus === 'PAGO' && ymYear && ymMonth
+        ? addOneMonthDueDateIso(ymYear, ymMonth, dueDay)
+        : dueIso;
+    const nextActive =
+      paymentDetails?.cashflowStatus !== undefined
+        ? paymentDetails.cashflowStatus !== 'SUSPENDE'
+        : target.active;
+
     const updated: ClientProfile = {
       ...target,
+      active: nextActive,
       paymentStatus: nextStatus,
+      nextDueDate: nextDueIso,
       updatedAt: new Date().toISOString(),
     };
     setClients((prev) => prev.map((c) => (c.dni === dni ? updated : c)));
     try {
-      const now = new Date();
-      const ym =
-        paymentDetails?.periodKey ||
-        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
       const recordStatus =
         nextStatus === 'al_dia'
           ? 'pagado'
@@ -452,7 +561,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
           period: ym,
           amount: paidAmount,
           currency: updated.currency,
-          dueDate: updated.nextDueDate,
+          dueDate: dueIso,
           paidDate: nextStatus === 'al_dia' ? now.toISOString().split('T')[0] : '',
           status: recordStatus,
           method:
@@ -462,11 +571,15 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
         },
         nextStatus,
         'PUT',
+        nextActive,
       );
       onClientDataChanged?.(dni);
       setFeedback({
         type: 'ok',
-        text: `Pago y estado de ${target.fullName} guardados en D1 ("${getPaymentStatusLabel(nextStatus)}").`,
+        text:
+          paymentDetails?.cashflowStatus === 'SUSPENDE'
+            ? `${target.fullName} marcado como SUSPENDE (se mantendrá así en el próximo mes).`
+            : `Pago y estado de ${target.fullName} guardados en D1 ("${getPaymentStatusLabel(nextStatus)}").`,
       });
     } catch (error) {
       setFeedback({
@@ -913,11 +1026,10 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <input
                   type="text"
-                  required
                   inputMode="numeric"
                   value={newDni}
                   onChange={(e) => setNewDni(cleanDni(e.target.value))}
-                  placeholder="DNI (ej: 39111222)"
+                  placeholder="DNI (opcional por ahora)"
                   className="h-10 px-3 border border-neutral-300 text-sm font-mono focus:outline-none focus:border-[#005cf8]"
                 />
                 <input
@@ -972,6 +1084,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             onUpdateClientBasics={handleUpdateClientBasics}
             onOpenClientByDni={onOpenClientByDni}
             onToggleNewClient={() => setShowCreate((v) => !v)}
+            ledgerRefreshKey={ledgerRefreshKey}
           />
         </div>
       )}
@@ -989,6 +1102,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             setPlannerClientDni(dni);
             setSubTab('rutinas');
           }}
+          onSyncDecemberRoster={handleManualSyncDecemberRoster}
         />
       )}
 

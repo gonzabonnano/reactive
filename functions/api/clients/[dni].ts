@@ -16,6 +16,7 @@ import {
   mapPaymentRow,
   mapRoutineRow,
   mapWeightLogRow,
+  applyServerBillingRules,
 } from '../../utils/cf';
 
 const VALID_STATUSES = new Set(['al_dia', 'por_vencer', 'vencido', 'pendiente']);
@@ -37,7 +38,10 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       return jsonResponse({ error: 'Alumno no encontrado.' }, 404);
     }
 
-    const [paymentsRes, routinesRes, logsRes, plansRes, attendanceRes] = await Promise.all([
+    const nowRef = new Date();
+    const currentMonthKey = `${nowRef.getFullYear()}-${String(nowRef.getMonth() + 1).padStart(2, '0')}`;
+
+    const [paymentsRes, routinesRes, logsRes, plansRes, attendanceRes, ledgerRow] = await Promise.all([
       env.DB.prepare('SELECT * FROM payments WHERE dni = ? ORDER BY due_date DESC LIMIT 40')
         .bind(dni)
         .all<PaymentRow>(),
@@ -60,6 +64,9 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
       )
         .bind(dni)
         .all<AttendanceRow>(),
+      env.DB.prepare('SELECT entries_json FROM monthly_ledgers WHERE month_key = ?')
+        .bind(currentMonthKey)
+        .first<{ entries_json: string }>(),
     ]);
 
     let attendanceRows = attendanceRes.results;
@@ -145,9 +152,28 @@ export const onRequestGet: PagesFunction<Env, 'dni'> = async ({ params, env }) =
         ? activePlan.days
         : [];
 
+    let ledgerEntries: Record<string, Record<string, unknown>> = {};
+    if (ledgerRow?.entries_json) {
+      try {
+        const parsed = JSON.parse(ledgerRow.entries_json);
+        if (parsed && typeof parsed === 'object') {
+          ledgerEntries = parsed as Record<string, Record<string, unknown>>;
+        }
+      } catch {
+        ledgerEntries = {};
+      }
+    }
+    const mappedPayments = paymentsRes.results.map(mapPaymentRow);
+    const effectiveClient = applyServerBillingRules(
+      mapClientRow(clientRow),
+      ledgerEntries,
+      mappedPayments,
+      nowRef,
+    );
+
     return jsonResponse({
-      client: mapClientRow(clientRow),
-      payments: paymentsRes.results.map(mapPaymentRow),
+      client: effectiveClient,
+      payments: mappedPayments,
       routines,
       weightLogs: logsRes.results.map(mapWeightLogRow),
       attendanceLogs: attendanceRows.map(mapAttendanceRow),
