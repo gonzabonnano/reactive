@@ -1,23 +1,33 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   Pencil,
-  Play,
   Plus,
   Search,
   Trash2,
   Video,
   X,
 } from 'lucide-react';
-import { EXERCISE_CATEGORIES, extractYouTubeId } from '../lib/adminStore';
-import { CatalogExercise } from '../types';
-import { VideoPreviewModal } from './VideoPreviewModal';
+import {
+  EXERCISE_CATEGORIES,
+  EXERCISE_LEVELS,
+  extractYouTubeId,
+} from '../lib/adminStore';
+import { CatalogExercise, ExerciseLevel } from '../types';
+import { CatalogShortMedia } from './CatalogShortMedia';
 
 interface ExerciseCatalogProps {
   catalog: CatalogExercise[];
   onChangeCatalog: (next: CatalogExercise[]) => void;
 }
+
+const LEVEL_STYLES: Record<ExerciseLevel, string> = {
+  Inicial: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  Intermedio: 'text-[#005cf8] bg-[#EFF6FF] border-[#BFDBFE]',
+  Avanzado: 'text-rose-700 bg-rose-50 border-rose-200',
+};
 
 export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
   catalog,
@@ -25,15 +35,18 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todas');
+  const [selectedLevel, setSelectedLevel] = useState<'Todos' | ExerciseLevel>('Todos');
   const [onlyWithVideo, setOnlyWithVideo] = useState(false);
-  const [previewEx, setPreviewEx] = useState<CatalogExercise | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
 
   const [editing, setEditing] = useState<CatalogExercise | null>(null);
   const [isCreating, setIsCreating] = useState(false);
 
   // Form fields
   const [name, setName] = useState('');
+  const [englishName, setEnglishName] = useState('');
   const [defaultCategory, setDefaultCategory] = useState('Fuerza base');
+  const [level, setLevel] = useState<ExerciseLevel | ''>('');
   const [youtubeInput, setYoutubeInput] = useState('');
   const [tempo, setTempo] = useState('2-1-1-0');
   const [defaultCoachCue, setDefaultCoachCue] = useState('');
@@ -67,14 +80,19 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
       ) {
         return false;
       }
+      if (selectedLevel !== 'Todos' && ex.level !== selectedLevel) {
+        return false;
+      }
       if (!q) return true;
       return (
         ex.name.toLowerCase().includes(q) ||
+        (ex.englishName || '').toLowerCase().includes(q) ||
+        (ex.level || '').toLowerCase().includes(q) ||
         ex.defaultCategory.toLowerCase().includes(q) ||
         ex.targetMuscles.some((m) => m.toLowerCase().includes(q))
       );
     });
-  }, [catalog, query, selectedCategory, onlyWithVideo]);
+  }, [catalog, query, selectedCategory, selectedLevel, onlyWithVideo]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, CatalogExercise[]>();
@@ -83,19 +101,26 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(ex);
     }
-    if (selectedCategory !== 'Todas' && !map.has(selectedCategory) && !query.trim()) {
+    if (
+      selectedCategory !== 'Todas' &&
+      !map.has(selectedCategory) &&
+      !query.trim() &&
+      selectedLevel === 'Todos'
+    ) {
       map.set(selectedCategory, []);
     }
     return Array.from(map.entries());
-  }, [filtered, selectedCategory, query]);
+  }, [filtered, selectedCategory, selectedLevel, query]);
 
   const openNewForm = (presetCategory?: string) => {
     setEditing(null);
     setIsCreating(true);
     setName('');
+    setEnglishName('');
     setDefaultCategory(
       presetCategory || (selectedCategory === 'Todas' ? 'Fuerza base' : selectedCategory),
     );
+    setLevel(selectedLevel === 'Todos' ? 'Intermedio' : selectedLevel);
     setYoutubeInput('');
     setTempo('2-1-1-0');
     setDefaultCoachCue('');
@@ -111,9 +136,11 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
     setEditing(ex);
     setIsCreating(true);
     setName(ex.name);
+    setEnglishName(ex.englishName || '');
     setDefaultCategory(ex.defaultCategory);
+    setLevel(ex.level || '');
     setYoutubeInput(
-      ex.youtubeVideoId ? `https://www.youtube.com/watch?v=${ex.youtubeVideoId}` : '',
+      ex.youtubeVideoId ? `https://youtube.com/shorts/${ex.youtubeVideoId}` : '',
     );
     setTempo(ex.tempo || '');
     setDefaultCoachCue(ex.defaultCoachCue || '');
@@ -128,7 +155,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
   const scrollCarousel = (groupName: string, direction: 'prev' | 'next') => {
     const container = carouselRefs.current[groupName];
     if (!container) return;
-    const distance = Math.max(280, Math.round(container.clientWidth * 0.85));
+    const distance = Math.max(240, Math.round(container.clientWidth * 0.8));
     container.scrollBy({
       left: direction === 'next' ? distance : -distance,
       behavior: 'smooth',
@@ -148,14 +175,24 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
         .replace(/^_|_$/g, '')
         .slice(0, 40)}_${Date.now().toString().slice(-3)}`;
 
+    const cleanName = name.trim();
+    const cleanEnglish = englishName.trim();
     const item: CatalogExercise = {
       id,
-      name: name.trim(),
+      name: cleanName,
+      englishName: cleanEnglish || undefined,
       defaultCategory: defaultCategory.trim() || 'Fuerza base',
+      level: level || undefined,
       visualId: editing?.visualId || 'squat',
       youtubeVideoId: ytId,
-      youtubeTitle: ytId ? `${name.trim()} · Tutorial` : undefined,
-      youtubeSearchQuery: `${name.trim()} tecnica correcta español`,
+      youtubeTitle: ytId
+        ? cleanEnglish
+          ? `${cleanName} (${cleanEnglish})`
+          : `${cleanName} · Tutorial`
+        : undefined,
+      youtubeSearchQuery: cleanEnglish
+        ? `${cleanEnglish} exercise technique`
+        : `${cleanName} tecnica correcta español`,
       tempo: tempo.trim() || undefined,
       defaultCoachCue: defaultCoachCue.trim() || undefined,
       targetMuscles: musclesText
@@ -166,9 +203,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean),
-      commonMistakes: editing?.commonMistakes || [
-        'Mantener control postural en todo el recorrido.',
-      ],
+      commonMistakes: editing?.commonMistakes || [],
     };
 
     const next = editing
@@ -185,7 +220,21 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
     );
   };
 
+  const handleSwapNames = (ex: CatalogExercise) => {
+    const alt = ex.englishName?.trim();
+    if (!alt) return;
+    const swapped: CatalogExercise = {
+      ...ex,
+      name: alt,
+      englishName: ex.name,
+      youtubeTitle: ex.youtubeVideoId ? `${alt} (${ex.name})` : ex.youtubeTitle,
+    };
+    onChangeCatalog(catalog.map((c) => (c.id === ex.id ? swapped : c)));
+    setNotice(`Nombre cambiado a "${alt}".`);
+  };
+
   const handleDelete = (ex: CatalogExercise) => {
+    if (playingId === ex.id) setPlayingId(null);
     onChangeCatalog(catalog.filter((c) => c.id !== ex.id));
     setNotice(`"${ex.name}" eliminado del catálogo.`);
   };
@@ -201,7 +250,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               Catálogo de ejercicios
             </h3>
             <p className="text-xs text-neutral-500 mt-0.5">
-              {catalog.length} ejercicios ({withVideoCount} con video fijo) · Deslizá hacia el costado en cada categoría.
+              {catalog.length} ejercicios ({withVideoCount} Shorts con video) · Tocá la miniatura para reproducir directamente.
             </p>
           </div>
 
@@ -256,6 +305,27 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
             </button>
           ))}
         </div>
+
+        {/* Level Filter Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-500 mr-1">
+            Nivel:
+          </span>
+          {(['Todos', ...EXERCISE_LEVELS] as const).map((lvl) => (
+            <button
+              key={lvl}
+              type="button"
+              onClick={() => setSelectedLevel(lvl)}
+              className={`px-2.5 py-1 text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                selectedLevel === lvl
+                  ? 'bg-[#005cf8] text-white border-[#005cf8]'
+                  : 'bg-white text-neutral-600 border-neutral-300 hover:border-[#005cf8]'
+              }`}
+            >
+              {lvl}
+            </button>
+          ))}
+        </div>
       </section>
 
       {notice && (
@@ -286,8 +356,8 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
               <label className="block text-xs font-medium text-neutral-600 mb-1">
                 Nombre del ejercicio
               </label>
@@ -297,9 +367,39 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ej: Dominadas asistidas con banda"
+                placeholder="Ej: Sentadilla landmine"
                 className="w-full h-10 px-3 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-neutral-600 mb-1">
+                Nombre alternativo / en inglés
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={englishName}
+                  onChange={(e) => setEnglishName(e.target.value)}
+                  placeholder="Ej: Landmine Squat"
+                  className="w-full h-10 px-3 border border-neutral-300 text-sm focus:outline-none focus:border-[#005cf8]"
+                />
+                {englishName.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prevName = name;
+                      setName(englishName);
+                      setEnglishName(prevName);
+                    }}
+                    title="Intercambiar nombre principal y alternativo"
+                    aria-label="Intercambiar nombres"
+                    className="h-10 px-2.5 border border-neutral-300 bg-neutral-50 hover:border-[#005cf8] hover:text-[#005cf8] shrink-0 transition-colors"
+                  >
+                    <ArrowLeftRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div>
@@ -319,15 +419,33 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               </select>
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-2">
+            <div>
               <label className="block text-xs font-medium text-neutral-600 mb-1">
-                Link o ID de video de YouTube
+                Nivel
+              </label>
+              <select
+                value={level}
+                onChange={(e) => setLevel(e.target.value as ExerciseLevel | '')}
+                className="w-full h-10 px-3 border border-neutral-300 text-sm bg-white focus:outline-none focus:border-[#005cf8]"
+              >
+                <option value="">Sin definir</option>
+                {EXERCISE_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label className="block text-xs font-medium text-neutral-600 mb-1">
+                Link o ID de video de YouTube (Short o normal)
               </label>
               <input
                 type="text"
                 value={youtubeInput}
                 onChange={(e) => setYoutubeInput(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=... o youtu.be/..."
+                placeholder="https://youtube.com/shorts/... o watch?v=..."
                 className="w-full h-10 px-3 border border-neutral-300 text-xs font-mono focus:outline-none focus:border-[#005cf8]"
               />
             </div>
@@ -343,7 +461,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-3">
+            <div className="sm:col-span-2 lg:col-span-4">
               <label className="block text-xs font-medium text-neutral-600 mb-1">
                 Músculos implicados (separados por coma)
               </label>
@@ -356,7 +474,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-3">
+            <div className="sm:col-span-2 lg:col-span-4">
               <label className="block text-xs font-medium text-neutral-600 mb-1">
                 Nota técnica por defecto (debajo del ejercicio)
               </label>
@@ -369,7 +487,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-3">
+            <div className="sm:col-span-2 lg:col-span-4">
               <label className="block text-xs font-medium text-neutral-600 mb-1">
                 Pasos de ejecución (uno por línea)
               </label>
@@ -403,7 +521,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
         </form>
       )}
 
-      {/* Grouped by Category — Horizontal Carousel (max 3 visible per box on desktop) */}
+      {/* Grouped by Category — Horizontal 9:16 Shorts Carousel */}
       <div className="space-y-5">
         {grouped.length === 0 ? (
           <div className="bg-white border border-neutral-200 p-8 text-center text-xs text-neutral-500">
@@ -415,7 +533,7 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
               key={groupName}
               className="bg-white border border-neutral-200 overflow-hidden"
             >
-              {/* Category Header with Quick Add button right beside category name */}
+              {/* Category Header */}
               <div className="px-4 py-2.5 bg-[#0A0A0C] text-white flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h4 className="font-sheet italic text-sm sm:text-base font-extrabold uppercase tracking-wider">
@@ -457,7 +575,6 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
                 )}
               </div>
 
-              {/* Horizontal Carousel Row (max 3 visible cards on desktop) */}
               {items.length === 0 ? (
                 <div className="p-6 text-center text-xs text-neutral-500">
                   Todavía no hay ejercicios en <strong className="text-[#111315]">{groupName}</strong>.
@@ -467,76 +584,96 @@ export const ExerciseCatalog: React.FC<ExerciseCatalogProps> = ({
                   ref={(el) => {
                     carouselRefs.current[groupName] = el;
                   }}
-                  className="p-4 flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth"
+                  className="p-4 flex gap-3.5 overflow-x-auto snap-x snap-mandatory scroll-smooth"
                 >
-                  {items.map((ex) => (
-                    <article
-                      key={ex.id}
-                      className="w-[82%] sm:w-[calc((100%-1rem)/2)] lg:w-[calc((100%-2rem)/3)] shrink-0 snap-start border border-neutral-200 bg-[#FAFAFA] hover:border-[#005cf8] transition-colors p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <h5 className="text-sm font-bold text-[#111315] leading-snug line-clamp-2">
-                            {ex.name}
-                          </h5>
-                          {ex.youtubeVideoId && (
-                            <span className="text-[10px] font-mono font-bold text-[#005cf8] shrink-0">
-                              VIDEO
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-neutral-500 line-clamp-2">
-                          {ex.targetMuscles.join(' · ') || ex.defaultCoachCue || 'Sin notas'}
-                        </p>
-                      </div>
+                  {items.map((ex) => {
+                    const isPlaying = playingId === ex.id;
+                    return (
+                      <article
+                        key={ex.id}
+                        className="w-[62%] sm:w-[215px] lg:w-[225px] shrink-0 snap-start border border-neutral-200 bg-white hover:border-[#005cf8] transition-colors flex flex-col overflow-hidden"
+                      >
+                        {/* Vertical 9:16 Short thumbnail / inline player */}
+                        <CatalogShortMedia
+                          title={ex.name}
+                          youtubeVideoId={ex.youtubeVideoId}
+                          isPlaying={isPlaying}
+                          onPlay={() => setPlayingId(ex.id)}
+                          onStop={() => setPlayingId(null)}
+                        />
 
-                      <div className="pt-2.5 border-t border-neutral-200 flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewEx(ex)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-neutral-300 bg-white text-xs font-medium text-[#005cf8] hover:border-[#005cf8]"
-                        >
-                          <Play className="w-3 h-3 fill-current" />
-                          Ver video
-                        </button>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(ex)}
-                            aria-label={`Editar ${ex.name}`}
-                            className="p-1.5 text-neutral-500 hover:text-[#111315]"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(ex)}
-                            aria-label={`Eliminar ${ex.name}`}
-                            className="p-1.5 text-neutral-400 hover:text-[#B91C1C]"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                        {/* Bottom strip ("zócalo") with name, English subtitle, level & edit actions */}
+                        <div className="flex-1 p-3 bg-[#FAFAFA] border-t border-neutral-200 flex flex-col justify-between gap-2.5">
+                          <div className="min-w-0 space-y-0.5">
+                            <h5
+                              className="text-xs font-bold text-[#111315] leading-snug line-clamp-2"
+                              title={ex.name}
+                            >
+                              {ex.name}
+                            </h5>
+                            {ex.englishName && (
+                              <p
+                                className="text-[11px] italic text-neutral-500 leading-tight line-clamp-1"
+                                title={ex.englishName}
+                              >
+                                {ex.englishName}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-neutral-200/80">
+                            {ex.level ? (
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-semibold border leading-none whitespace-nowrap ${LEVEL_STYLES[ex.level]}`}
+                              >
+                                {ex.level}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-neutral-400">Sin nivel</span>
+                            )}
+
+                            <div className="flex items-center gap-0.5">
+                              {ex.englishName && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSwapNames(ex)}
+                                  title={`Usar "${ex.englishName}" como principal`}
+                                  aria-label={`Intercambiar nombre de ${ex.name}`}
+                                  className="p-1 text-neutral-500 hover:text-[#005cf8] transition-colors"
+                                >
+                                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditForm(ex)}
+                                aria-label={`Editar ${ex.name}`}
+                                title="Editar ejercicio"
+                                className="p-1 text-neutral-500 hover:text-[#111315] transition-colors"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(ex)}
+                                aria-label={`Eliminar ${ex.name}`}
+                                title="Eliminar ejercicio"
+                                className="p-1 text-neutral-400 hover:text-[#B91C1C] transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  ))}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </section>
           ))
         )}
       </div>
-
-      {previewEx && (
-        <VideoPreviewModal
-          title={previewEx.name}
-          category={previewEx.defaultCategory}
-          youtubeVideoId={previewEx.youtubeVideoId}
-          youtubeSearchQuery={previewEx.youtubeSearchQuery}
-          cue={previewEx.defaultCoachCue}
-          onClose={() => setPreviewEx(null)}
-        />
-      )}
     </div>
   );
 };

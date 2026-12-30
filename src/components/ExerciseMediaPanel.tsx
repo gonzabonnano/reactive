@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExternalLink, Play } from 'lucide-react';
 import { ExerciseItem } from '../types';
+import { CatalogShortMedia } from './CatalogShortMedia';
 
 interface ExerciseMediaPanelProps {
   exercise: ExerciseItem;
@@ -11,6 +12,12 @@ export const ExerciseMediaPanel: React.FC<ExerciseMediaPanelProps> = ({
   exercise,
   accentHex,
 }) => {
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    setIsPlaying(false);
+  }, [exercise.id, exercise.youtubeVideoId]);
+
   const hasVideo = Boolean(exercise.youtubeVideoId);
 
   const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
@@ -36,22 +43,24 @@ export const ExerciseMediaPanel: React.FC<ExerciseMediaPanelProps> = ({
       </div>
 
       {hasVideo ? (
-        <div className="border border-neutral-200 bg-black overflow-hidden">
-          <div className="relative w-full aspect-video">
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${exercise.youtubeVideoId}?rel=0&modestbranding=1`}
-              title={exercise.youtubeTitle || exercise.name}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              loading="lazy"
-              className="w-full h-full border-0"
-            />
+        <div className="w-full max-w-[260px] mx-auto border border-neutral-200 bg-white overflow-hidden">
+          <CatalogShortMedia
+            title={exercise.youtubeTitle || exercise.name}
+            youtubeVideoId={exercise.youtubeVideoId}
+            isPlaying={isPlaying}
+            onPlay={() => setIsPlaying(true)}
+            onStop={() => setIsPlaying(false)}
+          />
+          <div className="px-3 py-2 bg-[#FAFAFA] border-t border-neutral-200">
+            <p className="text-xs font-semibold text-[#111315] leading-snug line-clamp-2">
+              {exercise.name}
+            </p>
+            {exercise.coachCue && (
+              <p className="mt-1 text-[11px] italic text-neutral-600 leading-snug">
+                {exercise.coachCue}
+              </p>
+            )}
           </div>
-          {exercise.youtubeTitle && (
-            <div className="px-3 py-2 bg-[#FAFAFA] border-t border-neutral-200 text-xs text-neutral-600 truncate">
-              {exercise.youtubeTitle}
-            </div>
-          )}
         </div>
       ) : (
         <div className="border border-neutral-200 bg-[#F8F9FA] p-6 text-center space-y-3">

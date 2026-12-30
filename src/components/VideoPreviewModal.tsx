@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExternalLink, Play, X } from 'lucide-react';
+import { CatalogShortMedia } from './CatalogShortMedia';
 
 interface VideoPreviewModalProps {
   title: string;
@@ -7,6 +8,7 @@ interface VideoPreviewModalProps {
   youtubeVideoId?: string;
   youtubeSearchQuery?: string;
   cue?: string;
+  steps?: string[];
   onClose: () => void;
 }
 
@@ -16,8 +18,15 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
   youtubeVideoId,
   youtubeSearchQuery,
   cue,
+  steps,
   onClose,
 }) => {
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    setIsPlaying(false);
+  }, [youtubeVideoId, title]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -34,6 +43,8 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
     ? `https://www.youtube.com/watch?v=${youtubeVideoId}`
     : searchUrl;
 
+  const validSteps = (steps || []).filter((s) => s.trim().length > 0);
+
   return (
     <div
       role="dialog"
@@ -43,10 +54,10 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-white border border-neutral-300 shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[92vh] bg-white border border-neutral-300 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#0A0A0C] text-white px-5 py-3.5 flex items-center justify-between gap-3">
+        <div className="bg-[#0A0A0C] text-white px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             {category && (
               <p className="text-[10px] font-mono uppercase tracking-wider text-[#6EA8FF]">
@@ -65,15 +76,15 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-3">
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
           {hasVideo ? (
-            <div className="relative w-full aspect-video bg-black border border-neutral-200 overflow-hidden">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${youtubeVideoId}?rel=0&modestbranding=1`}
+            <div className="w-full max-w-[260px] mx-auto border border-neutral-200 bg-black overflow-hidden">
+              <CatalogShortMedia
                 title={title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="w-full h-full border-0"
+                youtubeVideoId={youtubeVideoId}
+                isPlaying={isPlaying}
+                onPlay={() => setIsPlaying(true)}
+                onStop={() => setIsPlaying(false)}
               />
             </div>
           ) : (
@@ -98,9 +109,22 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
           )}
 
           {cue && (
-            <p className="text-xs italic text-neutral-600 bg-[#FAFAFA] border border-neutral-200 px-3 py-2">
+            <p className="text-xs italic text-neutral-700 bg-[#FAFAFA] border border-neutral-200 px-3 py-2">
               {cue}
             </p>
+          )}
+
+          {validSteps.length > 0 && (
+            <div className="border border-neutral-200 bg-[#FAFAFA] p-3 space-y-1.5">
+              <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 font-semibold">
+                Ejecución
+              </p>
+              <ol className="list-decimal list-inside space-y-1 text-xs text-neutral-700">
+                {validSteps.map((step, idx) => (
+                  <li key={idx}>{step}</li>
+                ))}
+              </ol>
+            </div>
           )}
 
           <div className="flex items-center justify-between pt-1">

@@ -2,6 +2,7 @@ import {
   buildDedupedDecemberBundle,
   DECEMBER_MONTH_KEY,
 } from '../data/decemberRosterImport';
+import { INITIAL_EXERCISE_CATALOG } from '../data/exerciseCatalogData';
 import { SEED_CLIENTS, SEED_CONTACTS, SEED_ROUTINES } from '../data/seedData';
 import {
   daysBetweenIsoDates,
@@ -26,7 +27,8 @@ import {
 } from '../types';
 
 const COACHES_KEY = 'rtc_coaches_v1';
-const CATALOG_KEY = 'rtc_exercise_catalog_v1';
+const LEGACY_CATALOG_KEY = 'rtc_exercise_catalog_v1';
+const CATALOG_KEY = 'rtc_exercise_catalog_v2';
 const CUSTOM_CLIENTS_KEY = 'rtc_custom_clients_v1';
 const SESSION_COACH_KEY = 'rtc_active_coach_session_v1';
 const AVATAR_PREFIX = 'rtc_avatar_';
@@ -158,153 +160,41 @@ export const EXERCISE_CATEGORIES = [
   'Core / Zona media',
 ] as const;
 
-const WARMUP_CATALOG_SEEDS: CatalogExercise[] = [
-  {
-    id: 'prep_dorsiflexion_tobillo',
-    name: 'Dorsiflexión de tobillo en estocada',
-    defaultCategory: 'Movilidad',
-    visualId: 'split_iso_trx',
-    youtubeSearchQuery: 'dorsiflexion de tobillo en estocada movilidad',
-    defaultCoachCue: 'Talón apoyado firme, llevá la rodilla hacia adelante sin despegar el pie.',
-    targetMuscles: ['Tobillo', 'Sóleo', 'Cadena anterior'],
-    steps: ['Apoyar el pie delantero firme en el suelo.', 'Avanzar la rodilla sobre la punta del pie con control.'],
-    commonMistakes: ['Despegar el talón del piso.'],
-  },
-  {
-    id: 'prep_90_90_forward',
-    name: 'Movilidad 90/90 + forward',
-    defaultCategory: 'Movilidad',
-    visualId: 'squat',
-    youtubeSearchQuery: '90 90 hip mobility forward lean',
-    defaultCoachCue: 'Columna larga al inclinar el pecho hacia la tibia delantera.',
-    targetMuscles: ['Cadera', 'Glúteo medio', 'Rotadores'],
-    steps: ['Sentarse con ambas piernas a 90°.', 'Inclinar el tronco al frente sin redondear lumbar.'],
-    commonMistakes: ['Encorvar la espalda alta.'],
-  },
-  {
-    id: 'prep_cat_cow_escapulas',
-    name: 'Cat-Cow + junto/separo escápulas',
-    defaultCategory: 'Movilidad',
-    visualId: 'plank_core',
-    youtubeSearchQuery: 'cat cow scapula protraction retraction',
-    defaultCoachCue: 'Alterná flexión y extensión fluida, sumando protracción y retracción escapular.',
-    targetMuscles: ['Columna torácica', 'Escápulas', 'Core'],
-    steps: ['En cuadrupedia, redondear y extender columna.', 'Manteniendo codos firmes, juntar y separar escápulas.'],
-    commonMistakes: ['Flexionar los codos al mover escápulas.'],
-  },
-  {
-    id: 'prep_spiderman_rotacion',
-    name: 'Spiderman con rotación torácica',
-    defaultCategory: 'Movilidad',
-    visualId: 'split_iso_trx',
-    youtubeSearchQuery: 'worlds greatest stretch spiderman rotation',
-    defaultCoachCue: 'Mantené la cadera baja y acompañá la mano con la mirada.',
-    targetMuscles: ['Columna torácica', 'Cadera', 'Aductores'],
-    steps: ['Paso largo al frente con mano interna apoyada.', 'Rotar el tronco abriendo el pecho hacia el techo.'],
-    commonMistakes: ['Rotar solo el cuello sin mover el tórax.'],
-  },
-  {
-    id: 'prep_antiflexion_fitball',
-    name: 'Antiflexión fitball + hiperextensión fitball',
-    defaultCategory: 'Estabilidad',
-    visualId: 'plank_core',
-    youtubeSearchQuery: 'stability ball stir the pot antiflexion',
-    defaultCoachCue: 'Apretá glúteos y abdomen para proteger la zona lumbar.',
-    targetMuscles: ['Core', 'Erectores espinales', 'Hombro'],
-    steps: ['Sostener antebrazos sobre fitball sin arquear.', 'Controlar la extensión sin perder tensión abdominal.'],
-    commonMistakes: ['Hundir la cadera hacia el piso.'],
-  },
-  {
-    id: 'prep_puente_gluteo_alcance',
-    name: 'Puente glúteo con alcance',
-    defaultCategory: 'Activadores',
-    visualId: 'hip_thrust',
-    youtubeSearchQuery: 'glute bridge reach mobility activation',
-    defaultCoachCue: 'Extendé cadera completa y alcanzá diagonal con el brazo contrario.',
-    targetMuscles: ['Glúteos', 'Core', 'Columna torácica'],
-    steps: ['Elevar cadera apoyando fuerte los talones.', 'Extender un brazo arriba y cruzar hacia el hombro opuesto.'],
-    commonMistakes: ['Arquear la espalda baja en lugar de usar glúteos.'],
-  },
-  {
-    id: 'prep_cossack_enhebrar',
-    name: 'Cossack modificado + enhebrar agujas',
-    defaultCategory: 'Preparación para el movimiento',
-    visualId: 'squat',
-    youtubeSearchQuery: 'cossack squat thread the needle warmup',
-    defaultCoachCue: 'Desplazá el peso con control lateral y rotá la columna al centro.',
-    targetMuscles: ['Aductores', 'Cadera', 'Tórax'],
-    steps: ['Sentadilla lateral con talón firme.', 'Transicionar a cuadrupedia y enhebrar el brazo por debajo.'],
-    commonMistakes: ['Levantar la planta del pie apoyado.'],
-  },
-  {
-    id: 'prep_extension_cadera_sumo',
-    name: 'Extensión cadera rodillas-rodillas desde squat sumo',
-    defaultCategory: 'Activadores',
-    visualId: 'squat',
-    youtubeSearchQuery: 'sumo squat hamstring stretch mobility',
-    defaultCoachCue: 'Tomate las puntas de los pies, extendé rodillas sintiendo el estiramiento posterior.',
-    targetMuscles: ['Isquiotibiales', 'Cadera', 'Glúteos'],
-    steps: ['Bajar a sentadilla sumo profunda.', 'Elevar cadera extendiendo rodillas sin soltar pies.'],
-    commonMistakes: ['Perder la tensión de la espalda al bajar.'],
-  },
-];
+export const EXERCISE_LEVELS = ['Inicial', 'Intermedio', 'Avanzado'] as const;
 
 function buildDefaultCatalog(): CatalogExercise[] {
-  const seen = new Set<string>();
-  const list: CatalogExercise[] = [];
-  const days = SEED_ROUTINES['40123456'] || [];
-  for (const day of days) {
-    for (const block of day.blocks) {
-      for (const ex of block.exercises) {
-        if (seen.has(ex.id)) continue;
-        seen.add(ex.id);
-        list.push({
-          id: ex.id,
-          name: ex.name,
-          defaultCategory: ex.categoryLabel,
-          visualId: ex.visualId,
-          youtubeVideoId: ex.youtubeVideoId,
-          youtubeTitle: ex.youtubeTitle,
-          youtubeSearchQuery: ex.youtubeSearchQuery,
-          tempo: ex.tempo,
-          defaultCoachCue: ex.coachCue,
-          targetMuscles: [...ex.targetMuscles],
-          steps: [...ex.steps],
-          commonMistakes: [...ex.commonMistakes],
-        });
-      }
-    }
-  }
-  for (const warm of WARMUP_CATALOG_SEEDS) {
-    if (!seen.has(warm.id)) {
-      seen.add(warm.id);
-      list.push(warm);
-    }
-  }
-  return list;
+  return INITIAL_EXERCISE_CATALOG.map((item) => ({
+    ...item,
+    targetMuscles: [...item.targetMuscles],
+    steps: [...item.steps],
+    commonMistakes: [...item.commonMistakes],
+  }));
 }
 
 export function loadExerciseCatalog(): CatalogExercise[] {
   try {
+    localStorage.removeItem(LEGACY_CATALOG_KEY);
     const raw = localStorage.getItem(CATALOG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const list = parsed as CatalogExercise[];
-        const existingIds = new Set(list.map((c) => c.id));
-        let added = false;
-        for (const warm of WARMUP_CATALOG_SEEDS) {
-          if (!existingIds.has(warm.id)) {
-            list.push(warm);
-            added = true;
+      if (Array.isArray(parsed)) {
+        const defaultLevelById = new Map(
+          INITIAL_EXERCISE_CATALOG.map((item) => [item.id, item.level]),
+        );
+        let hydrated = false;
+        const list = (parsed as CatalogExercise[]).map((ex) => {
+          if (!ex.level && defaultLevelById.has(ex.id)) {
+            hydrated = true;
+            return { ...ex, level: defaultLevelById.get(ex.id) };
           }
-        }
-        if (added) saveExerciseCatalog(list);
+          return ex;
+        });
+        if (hydrated) saveExerciseCatalog(list);
         return list;
       }
     }
   } catch {
-    // Fallback to seed catalog
+    // Fallback to curated catalog
   }
   const defaults = buildDefaultCatalog();
   saveExerciseCatalog(defaults);

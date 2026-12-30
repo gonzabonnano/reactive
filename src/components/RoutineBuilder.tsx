@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   BookOpen,
   Calendar,
   Check,
@@ -118,6 +120,20 @@ function cloneExerciseFromCatalog(cat: CatalogExercise, code: string): ExerciseI
   };
 }
 
+function renumberDayExercises(day: RoutineDay): RoutineDay {
+  let seq = 1;
+  return {
+    ...day,
+    blocks: day.blocks.map((block) => ({
+      ...block,
+      exercises: block.exercises.map((ex) => ({
+        ...ex,
+        code: String(seq++).padStart(2, '0'),
+      })),
+    })),
+  };
+}
+
 type PickerContext =
   | { type: 'add-to-block'; blockId: string }
   | { type: 'replace-in-block'; blockId: string; exId: string }
@@ -216,6 +232,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     youtubeVideoId?: string;
     youtubeSearchQuery?: string;
     cue?: string;
+    steps?: string[];
   } | null>(null);
   const [assignModalPlan, setAssignModalPlan] = useState<SavedPlanRecord | null>(null);
   const [assignTargetDni, setAssignTargetDni] = useState('');
@@ -555,16 +572,13 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
 
     if (pickerCtx.type === 'add-to-block') {
       updateActiveDay((day) => {
-        let count = 0;
-        for (const b of day.blocks) count += b.exercises.length;
-        const code = String(count + 1).padStart(2, '0');
-        const newEx = cloneExerciseFromCatalog(cat, code);
-        return {
+        const newEx = cloneExerciseFromCatalog(cat, '01');
+        return renumberDayExercises({
           ...day,
           blocks: day.blocks.map((b) =>
             b.id === pickerCtx.blockId ? { ...b, exercises: [...b.exercises, newEx] } : b,
           ),
-        };
+        });
       });
       return;
     }
@@ -635,6 +649,34 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     }
   };
 
+  const moveExerciseInBlock = (blockId: string, exIdx: number, dir: 'up' | 'down') => {
+    updateActiveDay((day) => {
+      const targetIdx = dir === 'up' ? exIdx - 1 : exIdx + 1;
+      const nextBlocks = day.blocks.map((b) => {
+        if (b.id !== blockId) return b;
+        if (targetIdx < 0 || targetIdx >= b.exercises.length) return b;
+        const copy = [...b.exercises];
+        const tmp = copy[exIdx];
+        copy[exIdx] = copy[targetIdx];
+        copy[targetIdx] = tmp;
+        return { ...b, exercises: copy };
+      });
+      return renumberDayExercises({ ...day, blocks: nextBlocks });
+    });
+  };
+
+  const moveBlock = (blockIdx: number, dir: 'up' | 'down') => {
+    updateActiveDay((day) => {
+      const targetIdx = dir === 'up' ? blockIdx - 1 : blockIdx + 1;
+      if (targetIdx < 0 || targetIdx >= day.blocks.length) return day;
+      const nextBlocks = [...day.blocks];
+      const tmp = nextBlocks[blockIdx];
+      nextBlocks[blockIdx] = nextBlocks[targetIdx];
+      nextBlocks[targetIdx] = tmp;
+      return renumberDayExercises({ ...day, blocks: nextBlocks });
+    });
+  };
+
   const updateExerciseField = (
     blockId: string,
     exId: string,
@@ -684,12 +726,14 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
     setSaving(true);
     setFeedback(null);
     try {
-      const normalizedDays = draftDays.map((d, idx) => ({
-        ...d,
-        id: `day_${selectedClient.dni}_${d.dayCode}`,
-        dni: selectedClient.dni,
-        order: Number(d.order) || idx + 1,
-      }));
+      const normalizedDays = draftDays.map((d, idx) =>
+        renumberDayExercises({
+          ...d,
+          id: `day_${selectedClient.dni}_${d.dayCode}`,
+          dni: selectedClient.dni,
+          order: Number(d.order) || idx + 1,
+        }),
+      );
       const record: SavedPlanRecord = {
         id: editingPlanId,
         dni: selectedClient.dni,
@@ -1514,7 +1558,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                 )}
               </div>
 
-              {activeDay.blocks.map((block) => (
+              {activeDay.blocks.map((block, blockIdx) => (
                 <section key={block.id} className="bg-white border border-neutral-300 overflow-hidden">
                   <div
                     className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-white"
@@ -1540,7 +1584,31 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {activeDay.blocks.length > 1 && (
+                        <div className="flex items-center gap-0.5 mr-1">
+                          <button
+                            type="button"
+                            disabled={blockIdx === 0}
+                            onClick={() => moveBlock(blockIdx, 'up')}
+                            aria-label={`Subir bloque ${block.label}`}
+                            title="Subir bloque"
+                            className="p-1 text-white/80 hover:text-white disabled:opacity-30"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={blockIdx === activeDay.blocks.length - 1}
+                            onClick={() => moveBlock(blockIdx, 'down')}
+                            aria-label={`Bajar bloque ${block.label}`}
+                            title="Bajar bloque"
+                            className="p-1 text-white/80 hover:text-white disabled:opacity-30"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => setPickerCtx({ type: 'add-to-block', blockId: block.id })}
@@ -1552,10 +1620,12 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          updateActiveDay((d) => ({
-                            ...d,
-                            blocks: d.blocks.filter((b) => b.id !== block.id),
-                          }))
+                          updateActiveDay((d) =>
+                            renumberDayExercises({
+                              ...d,
+                              blocks: d.blocks.filter((b) => b.id !== block.id),
+                            }),
+                          )
                         }
                         aria-label="Eliminar bloque"
                         className="p-1 text-white/80 hover:text-white"
@@ -1572,8 +1642,48 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                       </p>
                     )}
 
-                    {block.exercises.map((ex) => (
+                    {block.exercises.map((ex, exIdx) => (
                       <div key={ex.id} className="p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2 pb-1 border-b border-neutral-100">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="font-sheet italic text-xs font-bold px-2 py-0.5 text-white tabular-nums"
+                              style={{ backgroundColor: block.colorHex }}
+                            >
+                              {ex.code || String(exIdx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="text-[11px] text-neutral-500 font-medium">
+                              Posición {exIdx + 1} de {block.exercises.length}
+                            </span>
+                          </div>
+                          {block.exercises.length > 1 && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={exIdx === 0}
+                                onClick={() => moveExerciseInBlock(block.id, exIdx, 'up')}
+                                aria-label={`Subir ${ex.name}`}
+                                title="Mover arriba"
+                                className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                                Subir
+                              </button>
+                              <button
+                                type="button"
+                                disabled={exIdx === block.exercises.length - 1}
+                                onClick={() => moveExerciseInBlock(block.id, exIdx, 'down')}
+                                aria-label={`Bajar ${ex.name}`}
+                                title="Mover abajo"
+                                className="inline-flex items-center gap-0.5 px-2 py-1 border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:border-[#005cf8] hover:text-[#005cf8] disabled:opacity-35 disabled:hover:border-neutral-300 disabled:hover:text-neutral-700"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                                Bajar
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
                         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
                           <div className="lg:col-span-2">
                             <label className="block text-[10px] font-semibold text-neutral-500 mb-1 uppercase">
@@ -1613,6 +1723,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                                     youtubeVideoId: ex.youtubeVideoId,
                                     youtubeSearchQuery: ex.youtubeSearchQuery,
                                     cue: ex.coachCue,
+                                    steps: ex.steps,
                                   })
                                 }
                                 title="Ver video rápido"
@@ -1662,17 +1773,19 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                updateActiveDay((d) => ({
-                                  ...d,
-                                  blocks: d.blocks.map((b) =>
-                                    b.id === block.id
-                                      ? {
-                                          ...b,
-                                          exercises: b.exercises.filter((item) => item.id !== ex.id),
-                                        }
-                                      : b,
-                                  ),
-                                }))
+                                updateActiveDay((d) =>
+                                  renumberDayExercises({
+                                    ...d,
+                                    blocks: d.blocks.map((b) =>
+                                      b.id === block.id
+                                        ? {
+                                            ...b,
+                                            exercises: b.exercises.filter((item) => item.id !== ex.id),
+                                          }
+                                        : b,
+                                    ),
+                                  }),
+                                )
                               }
                               className="p-2 text-neutral-400 hover:text-[#B91C1C]"
                               aria-label="Quitar ejercicio"
@@ -1862,6 +1975,7 @@ export const RoutineBuilder: React.FC<RoutineBuilderProps> = ({
           youtubeVideoId={previewVideo.youtubeVideoId}
           youtubeSearchQuery={previewVideo.youtubeSearchQuery}
           cue={previewVideo.cue}
+          steps={previewVideo.steps}
           onClose={() => setPreviewVideo(null)}
         />
       )}

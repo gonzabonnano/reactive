@@ -187,10 +187,14 @@ export interface CoachAccount {
   createdAt: string;
 }
 
+export type ExerciseLevel = 'Inicial' | 'Intermedio' | 'Avanzado';
+
 export interface CatalogExercise {
   id: string;
   name: string;
+  englishName?: string;
   defaultCategory: string; // e.g. "Fuerza base", "Complementario", "Auxiliar plyo"
+  level?: ExerciseLevel;
   visualId: VisualTechniqueId;
   youtubeVideoId?: string;
   youtubeTitle?: string;
