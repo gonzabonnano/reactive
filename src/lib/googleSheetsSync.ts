@@ -56,6 +56,13 @@ export class SheetsAuthError extends Error {
   }
 }
 
+export class SheetRangeNotFoundError extends Error {
+  constructor(message = 'La solapa todavía no existe en Google Sheets.') {
+    super(message);
+    this.name = 'SheetRangeNotFoundError';
+  }
+}
+
 export function loadSheetConfig(): GoogleSheetConfig | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -460,6 +467,40 @@ export function applyImportPreviewToLedger(
   };
 }
 
+/**
+ * Deterministic fingerprint of ledger entries & expenses (ignoring volatile IDs/timestamps)
+ * so two-way auto-sync only applies genuine user edits without ping-pong loops.
+ */
+export function computeLedgerSyncFingerprint(
+  ledger: Pick<MonthlyLedger, 'entries' | 'expenses'>,
+): string {
+  const entryKeys = Object.keys(ledger.entries || {}).sort();
+  const normalizedEntries = entryKeys.map((key) => {
+    const e = ledger.entries[key];
+    return [
+      key,
+      (e.clientName || '').trim(),
+      Number(e.dueDay) || 10,
+      e.status,
+      Math.round((Number(e.cashAmount) || 0) * 100) / 100,
+      Math.round((Number(e.transferAmount) || 0) * 100) / 100,
+      (e.observations || '').trim(),
+      (e.modality || '').trim(),
+      Boolean(e.reminderSent),
+    ];
+  });
+
+  const normalizedExpenses = [...(ledger.expenses || [])]
+    .map((exp) => [
+      (exp.concept || '').trim(),
+      Math.round((Number(exp.amount) || 0) * 100) / 100,
+      (exp.notes || '').trim(),
+    ])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])) || Number(a[1]) - Number(b[1]));
+
+  return JSON.stringify({ e: normalizedEntries, x: normalizedExpenses });
+}
+
 async function sheetsFetch<T>(
   accessToken: string,
   url: string,
@@ -487,6 +528,9 @@ async function sheetsFetch<T>(
       }
     } catch {
       // Ignore parse error
+    }
+    if (res.status === 400 && /unable to parse range/i.test(message)) {
+      throw new SheetRangeNotFoundError(message);
     }
     throw new Error(message);
   }
@@ -1278,6 +1322,54 @@ export async function importSheetTabPreview(
     `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${quoted}!A1:L1000`)}?valueRenderOption=UNFORMATTED_VALUE`,
   );
   return parseSheetRowsToImportPreview(tabTitle, res.values || [], clients);
+}
+
+export async function pollSelectedTabFromSpreadsheet(
+  accessToken: string,
+  spreadsheetId: string,
+  currentLedger: MonthlyLedger,
+  clients: ClientProfile[],
+): Promise<{
+  tabTitle: string;
+  nextLedger: MonthlyLedger;
+  preview: SheetImportPreview;
+  fingerprint: string;
+} | null> {
+  const desiredTabTitle = getMonthTabTitle(currentLedger);
+  let preview: SheetImportPreview;
+
+  try {
+    preview = await importSheetTabPreview(accessToken, spreadsheetId, desiredTabTitle, clients);
+  } catch (error) {
+    if (error instanceof SheetRangeNotFoundError) {
+      const year = (currentLedger.monthKey || '').slice(0, 4);
+      const legacyTabTitle = year ? `${desiredTabTitle} ${year}` : '';
+      if (!legacyTabTitle) return null;
+      try {
+        preview = await importSheetTabPreview(accessToken, spreadsheetId, legacyTabTitle, clients);
+      } catch (legacyErr) {
+        if (legacyErr instanceof SheetRangeNotFoundError) return null;
+        throw legacyErr;
+      }
+    } else {
+      throw error;
+    }
+  }
+
+  if (preview.rows.length === 0 && preview.expenses.length === 0) {
+    return null;
+  }
+
+  const nextLedger = applyImportPreviewToLedger(preview, currentLedger, {
+    includeUnmatched: true,
+  });
+
+  return {
+    tabTitle: preview.tabTitle,
+    nextLedger,
+    preview,
+    fingerprint: computeLedgerSyncFingerprint(nextLedger),
+  };
 }
 
 export async function createPaymentsSpreadsheet(

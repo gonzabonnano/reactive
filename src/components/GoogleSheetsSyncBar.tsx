@@ -27,6 +27,7 @@ import {
 } from '../lib/googleSheetsAuth';
 import {
   applyImportPreviewToLedger,
+  computeLedgerSyncFingerprint,
   createPaymentsSpreadsheet,
   extractSpreadsheetId,
   fetchSpreadsheetInfo,
@@ -34,6 +35,7 @@ import {
   GoogleSheetConfig,
   importSheetTabPreview,
   loadSheetConfig,
+  pollSelectedTabFromSpreadsheet,
   saveSheetConfig,
   SheetImportPreview,
   SheetsAuthError,
@@ -96,6 +98,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
 }) => {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
+  const [needsTokenRefresh, setNeedsTokenRefresh] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -126,10 +129,23 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const debounceRef = useRef<number | null>(null);
   const latestLedgerRef = useRef(ledger);
   const latestClientsRef = useRef(clients);
+  const latestConfigRef = useRef(config);
   const lastVersionRef = useRef(changeVersion);
+  const lastLocalEditAtRef = useRef(0);
+  const lastPushAtRef = useRef(0);
+  const lastPollAtRef = useRef(0);
+  const pollingBusyRef = useRef(false);
+  const syncInFlightRef = useRef(false);
+  const lastRemoteFingerprintRef = useRef<string | null>(null);
 
   latestLedgerRef.current = ledger;
   latestClientsRef.current = clients;
+  latestConfigRef.current = config;
+
+  // Reset remote fingerprint when switching month tabs
+  useEffect(() => {
+    lastRemoteFingerprintRef.current = null;
+  }, [ledger.monthKey]);
 
   useEffect(() => {
     const unsubscribe = initGoogleSheetsAuth(
@@ -137,6 +153,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setUser(signedInUser);
         setToken(accessToken);
         setNeedsAuth(false);
+        setNeedsTokenRefresh(false);
         setAuthErrorKind(null);
         setIsCheckingAuth(false);
       },
@@ -144,12 +161,20 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
         setUser(null);
         setToken(null);
         setNeedsAuth(true);
+        setNeedsTokenRefresh(false);
         setIsCheckingAuth(false);
       },
       (redirectErr) => {
         setSyncState('error');
         setAuthErrorKind(redirectErr.kind);
         setStatusMessage(redirectErr.message);
+      },
+      (rememberedUser) => {
+        setUser(rememberedUser);
+        setToken(null);
+        setNeedsAuth(false);
+        setNeedsTokenRefresh(true);
+        setIsCheckingAuth(false);
       },
     );
     return unsubscribe;
@@ -158,25 +183,72 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   const handleAuthExpired = useCallback((msg: string) => {
     clearGoogleSheetsToken();
     setToken(null);
-    setNeedsAuth(true);
+    setNeedsTokenRefresh(Boolean(user));
+    setNeedsAuth(!user);
     setSyncState('error');
     setStatusMessage(msg);
-  }, []);
+  }, [user]);
+
+  /**
+   * Ensures an in-memory Google OAuth token is present (called from user clicks).
+   * If the user's Firebase session survived a reload, uses login_hint for 1-click renewal.
+   */
+  const ensureActiveToken = useCallback(async (): Promise<string | null> => {
+    if (token) return token;
+    setIsLoggingIn(true);
+    setStatusMessage(null);
+    setAuthErrorKind(null);
+    try {
+      const result = await signInWithGoogleForSheets(user?.email || undefined);
+      if (result.status === 'redirecting') {
+        setStatusMessage('Redirigiendo a Google para reactivar la sesión...');
+        return null;
+      }
+      setUser(result.user);
+      setToken(result.accessToken);
+      setNeedsAuth(false);
+      setNeedsTokenRefresh(false);
+      setAuthErrorKind(null);
+      return result.accessToken;
+    } catch (error) {
+      setSyncState('error');
+      if (error instanceof GoogleSheetsAuthError) {
+        setAuthErrorKind(error.kind);
+        setStatusMessage(error.message);
+      } else {
+        setAuthErrorKind('other');
+        setStatusMessage(
+          error instanceof Error
+            ? error.message.slice(0, 180)
+            : 'No se pudo completar el inicio de sesión con Google.',
+        );
+      }
+      return null;
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, [token, user]);
 
   const runSync = useCallback(
     async (activeToken: string, activeConfig: GoogleSheetConfig, silent = false) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
       if (!silent) {
         setStatusMessage(null);
       }
       setSyncState('syncing');
 
       try {
+        const snapshot = latestLedgerRef.current;
         const result = await syncLedgerToSpreadsheet(
           activeToken,
           activeConfig.spreadsheetId,
-          latestLedgerRef.current,
+          snapshot,
           latestClientsRef.current,
         );
+        lastPushAtRef.current = Date.now();
+        lastRemoteFingerprintRef.current = computeLedgerSyncFingerprint(snapshot);
+
         const updatedConfig: GoogleSheetConfig = {
           ...activeConfig,
           lastSyncedAt: result.syncedAt,
@@ -200,15 +272,106 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
             ? error.message.slice(0, 180)
             : 'No se pudo sincronizar con Google Sheets.',
         );
+      } finally {
+        syncInFlightRef.current = false;
       }
     },
     [handleAuthExpired],
   );
 
-  // Debounced automatic sync when the user edits cashflow entries/expenses
+  // Pull edits made directly inside Google Sheets when Auto-Sync is ON
+  const pullFromSheetIfChanged = useCallback(
+    async (force = false) => {
+      const activeConfig = latestConfigRef.current;
+      if (!token || !activeConfig?.spreadsheetId || !activeConfig.autoSync) return;
+      if (pollingBusyRef.current || syncInFlightRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+      const now = Date.now();
+      if (!force && now - lastPollAtRef.current < 1500) return;
+      if (now - lastLocalEditAtRef.current < 3000) return;
+      if (now - lastPushAtRef.current < 3000) return;
+
+      pollingBusyRef.current = true;
+      lastPollAtRef.current = now;
+
+      try {
+        const polled = await pollSelectedTabFromSpreadsheet(
+          token,
+          activeConfig.spreadsheetId,
+          latestLedgerRef.current,
+          latestClientsRef.current,
+        );
+        if (!polled) return;
+
+        // Abort applying if the user started typing locally while the fetch was in flight
+        if (Date.now() - lastLocalEditAtRef.current < 3000) return;
+
+        const currentFingerprint = computeLedgerSyncFingerprint(latestLedgerRef.current);
+        if (
+          polled.fingerprint !== currentFingerprint &&
+          polled.fingerprint !== lastRemoteFingerprintRef.current
+        ) {
+          lastRemoteFingerprintRef.current = polled.fingerprint;
+          await onImportFromSheet(polled.nextLedger, polled.preview);
+
+          const updatedConfig: GoogleSheetConfig = {
+            ...activeConfig,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          setConfig(updatedConfig);
+          saveSheetConfig(updatedConfig);
+          setSyncState('ok');
+          setStatusMessage(
+            `Cambios traídos automáticamente desde Sheets (${polled.tabTitle}).`,
+          );
+        } else {
+          lastRemoteFingerprintRef.current = polled.fingerprint;
+        }
+      } catch (error) {
+        if (error instanceof SheetsAuthError) {
+          handleAuthExpired(error.message);
+        }
+      } finally {
+        pollingBusyRef.current = false;
+      }
+    },
+    [token, onImportFromSheet, handleAuthExpired],
+  );
+
+  // Two-way auto-sync polling + immediate pull when returning to browser tab
+  useEffect(() => {
+    if (!token || needsAuth || needsTokenRefresh || !config?.spreadsheetId || !config.autoSync) {
+      return;
+    }
+
+    void pullFromSheetIfChanged(true);
+
+    const intervalId = window.setInterval(() => {
+      void pullFromSheetIfChanged(true);
+    }, 8000);
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void pullFromSheetIfChanged(false);
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
+  }, [token, needsAuth, needsTokenRefresh, config?.spreadsheetId, config?.autoSync, pullFromSheetIfChanged]);
+
+  // Debounced automatic Web -> Sheets push when user edits Pagos locally
   useEffect(() => {
     if (changeVersion === lastVersionRef.current) return;
     lastVersionRef.current = changeVersion;
+    lastLocalEditAtRef.current = Date.now();
 
     if (!token || needsAuth || !config?.spreadsheetId || !config.autoSync) {
       return;
@@ -230,38 +393,14 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   }, [changeVersion, token, needsAuth, config, runSync]);
 
   const handleGoogleSignIn = async () => {
-    setIsLoggingIn(true);
-    setStatusMessage(null);
-    setAuthErrorKind(null);
-    setSyncState('idle');
-    try {
-      const result = await signInWithGoogleForSheets();
-      if (result.status === 'redirecting') {
-        setStatusMessage('Redirigiendo a Google para completar el acceso...');
-        return;
-      }
-      setUser(result.user);
-      setToken(result.accessToken);
-      setNeedsAuth(false);
-      setAuthErrorKind(null);
+    const acquired = await ensureActiveToken();
+    if (acquired) {
       setStatusMessage(
-        'Cuenta de Google conectada. Podés vincular tu planilla existente o crear una nueva.',
+        config
+          ? `Sincronización reactivada para ${user?.email || 'tu cuenta'}.`
+          : 'Cuenta de Google conectada. Vinculá tu plantilla existente o creá una nueva.',
       );
-    } catch (error) {
-      setSyncState('error');
-      if (error instanceof GoogleSheetsAuthError) {
-        setAuthErrorKind(error.kind);
-        setStatusMessage(error.message);
-      } else {
-        setAuthErrorKind('other');
-        setStatusMessage(
-          error instanceof Error
-            ? error.message.slice(0, 180)
-            : 'No se pudo completar el inicio de sesión con Google.',
-        );
-      }
-    } finally {
-      setIsLoggingIn(false);
+      setSyncState('ok');
     }
   };
 
@@ -270,7 +409,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
     setStatusMessage(null);
     setAuthErrorKind(null);
     try {
-      await signInWithGoogleRedirect();
+      await signInWithGoogleRedirect(user?.email || undefined);
     } catch (error) {
       setIsLoggingIn(false);
       setSyncState('error');
@@ -289,6 +428,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
     setUser(null);
     setToken(null);
     setNeedsAuth(true);
+    setNeedsTokenRefresh(false);
     setSyncState('idle');
     setStatusMessage(null);
   };
@@ -306,10 +446,8 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       return;
     }
 
-    if (!token) {
-      setNeedsAuth(true);
-      setSyncState('error');
-      setStatusMessage('Conectá tu cuenta de Google para continuar.');
+    const activeToken = await ensureActiveToken();
+    if (!activeToken) {
       return;
     }
 
@@ -318,14 +456,15 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       setStatusMessage('Creando tu Google Sheet...');
       try {
         const created = await createPaymentsSpreadsheet(
-          token,
+          activeToken,
           latestLedgerRef.current,
           latestClientsRef.current,
         );
+        lastRemoteFingerprintRef.current = computeLedgerSyncFingerprint(latestLedgerRef.current);
         setConfig(created);
         setSyncState('ok');
         setStatusMessage(
-          `Planilla "${created.title}" creada con solapa "${getMonthTabTitle(latestLedgerRef.current)}" y auto-sync activa.`,
+          `Planilla "${created.title}" creada con solapa "${getMonthTabTitle(latestLedgerRef.current)}" y auto-sync bidireccional activa.`,
         );
       } catch (error) {
         if (error instanceof SheetsAuthError) {
@@ -343,7 +482,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
     }
 
     if (action.kind === 'sync_now' && config) {
-      await runSync(token, config, false);
+      await runSync(activeToken, config, false);
       return;
     }
 
@@ -351,13 +490,12 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       const updated: GoogleSheetConfig = { ...config, autoSync: true };
       setConfig(updated);
       saveSheetConfig(updated);
-      await runSync(token, updated, false);
+      await runSync(activeToken, updated, false);
     }
   };
 
   const handleLinkExisting = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
     const spreadsheetId = extractSpreadsheetId(linkValue);
     if (!spreadsheetId) {
       setSyncState('error');
@@ -365,10 +503,13 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       return;
     }
 
+    const activeToken = await ensureActiveToken();
+    if (!activeToken) return;
+
     setLinkingBusy(true);
     setStatusMessage(null);
     try {
-      const meta = await fetchSpreadsheetInfo(token, spreadsheetId);
+      const meta = await fetchSpreadsheetInfo(activeToken, spreadsheetId);
       const nextConfig: GoogleSheetConfig = {
         spreadsheetId: meta.spreadsheetId,
         spreadsheetUrl: meta.spreadsheetUrl,
@@ -405,20 +546,21 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       const updated: GoogleSheetConfig = { ...config, autoSync: false };
       setConfig(updated);
       saveSheetConfig(updated);
-      setStatusMessage('Auto-sincronización pausada.');
+      setStatusMessage('Auto-sincronización bidireccional pausada.');
     } else {
       setConfirmAction({ kind: 'enable_auto' });
     }
   };
 
   const analyzeSheetTab = useCallback(
-    async (tabTitle: string) => {
-      if (!token || !config || !tabTitle) return;
+    async (tabTitle: string, activeTokenOverride?: string) => {
+      const activeToken = activeTokenOverride || token;
+      if (!activeToken || !config || !tabTitle) return;
       setAnalyzingTab(true);
       setImportError(null);
       try {
         const preview = await importSheetTabPreview(
-          token,
+          activeToken,
           config.spreadsheetId,
           tabTitle,
           latestClientsRef.current,
@@ -443,14 +585,17 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
   );
 
   const handleOpenImportModal = async () => {
-    if (!token || !config) return;
+    if (!config) return;
+    const activeToken = await ensureActiveToken();
+    if (!activeToken) return;
+
     setImportModalOpen(true);
     setImportPreview(null);
     setImportError(null);
     setLoadingTabs(true);
 
     try {
-      const meta = await fetchSpreadsheetInfo(token, config.spreadsheetId);
+      const meta = await fetchSpreadsheetInfo(activeToken, config.spreadsheetId);
       const tabs = meta.sheets.map((s) => s.properties);
       setAvailableTabs(tabs);
 
@@ -461,7 +606,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
 
       if (preferredTab) {
         setSelectedImportTab(preferredTab.title);
-        await analyzeSheetTab(preferredTab.title);
+        await analyzeSheetTab(preferredTab.title, activeToken);
       }
     } catch (error) {
       if (error instanceof SheetsAuthError) {
@@ -487,6 +632,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
       const mergedLedger = applyImportPreviewToLedger(importPreview, ledger, {
         includeUnmatched,
       });
+      lastRemoteFingerprintRef.current = computeLedgerSyncFingerprint(mergedLedger);
       await onImportFromSheet(mergedLedger, importPreview);
       setImportModalOpen(false);
       setSyncState('ok');
@@ -540,10 +686,14 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                   ? 'Verificando conexión con Google...'
                   : needsAuth
                   ? 'Conectá tu cuenta de Google para vincular tu plantilla productiva, importar cuotas o generar la solapa de prueba sin pisar datos reales.'
+                  : needsTokenRefresh && config
+                  ? `Sesión recordada (${user?.email}). Por seguridad del navegador tras recargar, tocá cualquier botón o "Reactivar sync" (1 clic) para reanudar con "${monthTab}".`
+                  : needsTokenRefresh
+                  ? `Sesión recordada (${user?.email}). Tocá "Reactivar Google" para vincular tu plantilla o crear una nueva.`
                   : !config
                   ? `Conectado como ${user?.email || 'tu cuenta de Google'}. Vinculá tu Excel productivo (ej: CUOTAS - REACTIVE 2026) o creá uno nuevo.`
                   : config.autoSync
-                  ? `Auto-sync activa solo sobre la solapa "${monthTab}". Tus otras solapas quedan intactas.`
+                  ? `Auto-sync bidireccional activa en "${monthTab}" (Web ↔ Excel). Tus otras solapas quedan intactas.`
                   : `Auto-sync pausada (modo seguro). Solapa destino: "${monthTab}". Podés traer datos o generar "${monthTab}" cuando quieras.`}
               </p>
             </div>
@@ -605,6 +755,21 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               </div>
             ) : !config ? (
               <>
+                {needsTokenRefresh && (
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignIn()}
+                    disabled={isLoggingIn}
+                    className="inline-flex items-center gap-2 h-9 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {isLoggingIn ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Reactivar Google (1 clic)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowLinkInput((v) => !v)}
@@ -637,6 +802,22 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
               </>
             ) : (
               <>
+                {needsTokenRefresh && (
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignIn()}
+                    disabled={isLoggingIn}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {isLoggingIn ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Reactivar sync (1 clic)
+                  </button>
+                )}
+
                 {ledger.monthKey !== '2027-01' && onSelectMonthKey && (
                   <button
                     type="button"
@@ -651,7 +832,8 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenImportModal()}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-neutral-300 bg-white hover:border-[#005cf8] hover:text-[#005cf8] text-xs font-semibold text-[#111315] transition-colors whitespace-nowrap"
+                  disabled={isLoggingIn}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-neutral-300 bg-white hover:border-[#005cf8] hover:text-[#005cf8] text-xs font-semibold text-[#111315] transition-colors whitespace-nowrap disabled:opacity-60"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Traer desde Sheets
@@ -660,7 +842,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmAction({ kind: 'sync_now' })}
-                  disabled={syncState === 'syncing'}
+                  disabled={syncState === 'syncing' || isLoggingIn}
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#0A0A0C] hover:bg-[#005cf8] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
                   <RefreshCw
@@ -675,17 +857,27 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                   type="button"
                   onClick={handleToggleAutoSync}
                   className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
-                    config.autoSync
+                    config.autoSync && !needsTokenRefresh
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                      : config.autoSync && needsTokenRefresh
+                      ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
                       : 'bg-neutral-100 border-neutral-200 text-neutral-600 hover:text-[#111315]'
                   }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full ${
-                      config.autoSync ? 'bg-emerald-500' : 'bg-neutral-400'
+                      config.autoSync && !needsTokenRefresh
+                        ? 'bg-emerald-500'
+                        : config.autoSync && needsTokenRefresh
+                        ? 'bg-amber-500'
+                        : 'bg-neutral-400'
                     }`}
                   />
-                  {config.autoSync ? 'Auto-sync ON' : 'Auto-sync OFF'}
+                  {config.autoSync
+                    ? needsTokenRefresh
+                      ? 'Auto-sync (pausada al recargar)'
+                      : 'Auto-sync ON'
+                    : 'Auto-sync OFF'}
                 </button>
 
                 <a
@@ -980,7 +1172,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                     : confirmAction.kind === 'sync_now'
                     ? `Sincronizar solo la solapa "${monthTab}"`
                     : confirmAction.kind === 'enable_auto'
-                    ? `Activar auto-sync en "${monthTab}"`
+                    ? `Activar auto-sync bidireccional en "${monthTab}"`
                     : 'Desvincular planilla'}
                 </h3>
                 <button
@@ -999,7 +1191,7 @@ export const GoogleSheetsSyncBar: React.FC<GoogleSheetsSyncBarProps> = ({
                   : confirmAction.kind === 'sync_now'
                   ? `Se va a crear o actualizar únicamente la solapa "${monthTab}" dentro de "${config?.title}" con los ${Object.keys(ledger.entries).length} registros y ${ledger.expenses.length} gasto(s) actuales, conservando los colores y fórmulas de tu plantilla. Tus demás solapas productivas no se modifican.`
                   : confirmAction.kind === 'enable_auto'
-                  ? `Cada cambio que hagas en ${monthTab} (efectivo, transferencias, estado, observaciones, modalidad o gastos) se actualizará automáticamente únicamente en la solapa "${monthTab}" de "${config?.title}".`
+                  ? `Cada cambio que hagas en la web o directamente en la solapa "${monthTab}" de Google Sheets se sincronizará automáticamente en ambos sentidos (Web ↔ Excel). Tus demás solapas no se modifican.`
                   : `Esto solo quita el vínculo dentro de la app. El archivo "${config?.title}" no se borra de tu Google Sheets.`}
               </p>
 
