@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  QrCode,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -132,6 +133,7 @@ interface CoachPanelProps {
   onClientDataChanged?: (dni: string) => void;
   onCoachLoggedIn?: () => void;
   onAuthStateChange?: (isAuthenticated: boolean) => void;
+  onOpenCheckIn?: () => void;
 }
 
 export const CoachPanel: React.FC<CoachPanelProps> = ({
@@ -139,6 +141,7 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
   onClientDataChanged,
   onCoachLoggedIn,
   onAuthStateChange,
+  onOpenCheckIn,
 }) => {
   const [sessionReady, setSessionReady] = useState(false);
   const [activeCoach, setActiveCoach] = useState<CoachAccount | null>(null);
@@ -917,14 +920,26 @@ export const CoachPanel: React.FC<CoachPanelProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogoutCoach}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 hover:text-white whitespace-nowrap shrink-0 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Salir
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenCheckIn && (
+              <button
+                type="button"
+                onClick={onOpenCheckIn}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#005cf8] hover:bg-[#004ad1] text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                Check-In QR
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLogoutCoach}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-neutral-200 hover:text-white whitespace-nowrap shrink-0 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Salir
+            </button>
+          </div>
         </div>
 
         {/* Clean Single-Row Section Tabs */}

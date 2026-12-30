@@ -7,6 +7,7 @@ import {
   ensureSchema,
   jsonResponse,
   mapAttendanceRow,
+  normalizeAttendanceSource,
   sanitizeId,
 } from '../../../utils/cf';
 
@@ -58,7 +59,7 @@ export const onRequestPut: PagesFunction<Env, 'dni'> = async ({ request, params,
     const dayCode = String(body.dayCode || '').trim().slice(0, 12);
     const dayTitle = String(body.dayTitle || '').trim().slice(0, 60);
     const note = String(body.note || '').trim().slice(0, 200);
-    const source = body.source === 'routine' ? 'routine' : 'manual';
+    const source = normalizeAttendanceSource(body.source);
 
     await env.DB.prepare(
       `INSERT INTO attendance_logs (

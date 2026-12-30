@@ -585,6 +585,13 @@ export interface AttendanceRow {
   updated_at: string;
 }
 
+export function normalizeAttendanceSource(raw: unknown): 'manual' | 'routine' | 'qr' | 'dni' {
+  if (raw === 'qr') return 'qr';
+  if (raw === 'dni') return 'dni';
+  if (raw === 'routine') return 'routine';
+  return 'manual';
+}
+
 export function mapAttendanceRow(row: AttendanceRow) {
   return {
     id: row.id,
@@ -593,7 +600,7 @@ export function mapAttendanceRow(row: AttendanceRow) {
     dayCode: row.day_code || undefined,
     dayTitle: row.day_title || undefined,
     note: row.note || undefined,
-    source: row.source === 'routine' ? ('routine' as const) : ('manual' as const),
+    source: normalizeAttendanceSource(row.source),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

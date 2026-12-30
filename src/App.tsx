@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AvatarCropModal } from './components/AvatarCropModal';
 import { BodyCompositionView } from './components/BodyCompositionView';
+import { CheckInKioskPage } from './components/CheckInKioskPage';
 import { CoachPanel } from './components/CoachPanel';
 import { DniLogin } from './components/DniLogin';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -37,6 +38,7 @@ import {
   checkCloudConnection,
   DataSourceMode,
   deleteAttendanceLog,
+  fetchClientAttendanceLogs,
   lookupClientByDni,
   saveWeightLog,
   upsertAttendanceLog,
@@ -44,6 +46,7 @@ import {
 import {
   AppTab,
   AttendanceRecord,
+  AttendanceSource,
   ClientProfile,
   ExerciseItem,
   PaymentRecord,
@@ -55,7 +58,7 @@ import {
 const LAST_DNI_KEY = 'rtc_last_dni';
 const NAV_STATE_KEY = 'rtc_nav_state_v1';
 
-type ViewMode = 'home' | 'portal' | 'coach';
+type ViewMode = 'home' | 'portal' | 'coach' | 'checkin';
 
 interface PersistedNavState {
   viewMode: ViewMode;
@@ -104,7 +107,8 @@ function loadInitialNavState(): PersistedNavState {
 
   if (typeof window !== 'undefined') {
     const path = window.location.pathname.toLowerCase();
-    if (path.startsWith('/coach')) pathMode = 'coach';
+    if (path.startsWith('/checkin') || path.startsWith('/check-in')) pathMode = 'checkin';
+    else if (path.startsWith('/coach')) pathMode = 'coach';
     else if (path.startsWith('/portal')) pathMode = 'portal';
 
     const params = new URLSearchParams(window.location.search);
@@ -117,7 +121,10 @@ function loadInitialNavState(): PersistedNavState {
   }
 
   const storedMode: ViewMode =
-    stored.viewMode === 'coach' || stored.viewMode === 'portal' || stored.viewMode === 'home'
+    stored.viewMode === 'coach' ||
+    stored.viewMode === 'portal' ||
+    stored.viewMode === 'checkin' ||
+    stored.viewMode === 'home'
       ? stored.viewMode
       : 'home';
 
@@ -148,7 +155,9 @@ function saveNavState(state: PersistedNavState): void {
   if (typeof window === 'undefined') return;
   try {
     let targetUrl = '/';
-    if (state.viewMode === 'coach') {
+    if (state.viewMode === 'checkin') {
+      targetUrl = '/checkin';
+    } else if (state.viewMode === 'coach') {
       targetUrl = '/coach';
     } else if (state.viewMode === 'portal') {
       const params = new URLSearchParams();
@@ -234,6 +243,31 @@ function AppContent() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Keep student calendar checkmark synced automatically when they check in at the gym kiosk
+  useEffect(() => {
+    if (!client || viewMode !== 'portal') return;
+    let cancelled = false;
+    const syncAttendance = () => {
+      void fetchClientAttendanceLogs(client.dni, sourceMode).then((fresh) => {
+        if (!cancelled && fresh) {
+          setAttendanceLogs(fresh);
+        }
+      });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncAttendance();
+      }
+    };
+    window.addEventListener('focus', syncAttendance);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncAttendance);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [client, viewMode, sourceMode]);
 
   const clearStudentSession = () => {
     localStorage.removeItem(LAST_DNI_KEY);
@@ -452,7 +486,7 @@ function AppContent() {
 
   const handleMarkAttendance = async (
     date: string,
-    options?: { dayCode?: string; dayTitle?: string; source?: 'manual' | 'routine' },
+    options?: { dayCode?: string; dayTitle?: string; source?: AttendanceSource },
   ) => {
     if (!client) return;
     setSavingAttendanceDate(date);
@@ -519,6 +553,15 @@ function AppContent() {
     () => routines.find((d) => d.dayCode === activeDayCode) || routines[0] || null,
     [routines, activeDayCode],
   );
+
+  // Dedicated static Check-In kiosk screen (/checkin) for reception tablet / camera
+  if (viewMode === 'checkin') {
+    return (
+      <CheckInKioskPage
+        onBack={() => setViewMode(coachAuthed ? 'coach' : 'home')}
+      />
+    );
+  }
 
   // Public studio landing page (default)
   if (viewMode === 'home') {
@@ -615,6 +658,7 @@ function AppContent() {
             onOpenClientByDni={(dni) => handleLookupDni(dni, false, false, false, true)}
             onCoachLoggedIn={() => clearStudentSession()}
             onAuthStateChange={setCoachAuthed}
+            onOpenCheckIn={() => setViewMode('checkin')}
           />
         </main>
       </div>

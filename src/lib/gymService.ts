@@ -13,6 +13,9 @@ import {
 } from '../data/seedData';
 import {
   AttendanceRecord,
+  AttendanceSource,
+  CheckInFeedItem,
+  CheckInResult,
   ClientContact,
   ClientProfile,
   MonthlyLedger,
@@ -29,6 +32,14 @@ import {
   loadLocalClients,
   saveLocalClientsBatch,
 } from './adminStore';
+import {
+  calculateWeeklyStreak,
+  countRoutinesInYear,
+  formatLocalTimeHHMM,
+  parseLocalDate,
+  parseMemberQrPayload,
+  toLocalIsoDate,
+} from './attendanceUtils';
 import { resolveEffectiveClientBilling } from './paymentRules';
 import { cleanDni } from './utils';
 
@@ -264,7 +275,7 @@ export async function upsertAttendanceLog(
     dayCode?: string;
     dayTitle?: string;
     note?: string;
-    source?: 'manual' | 'routine';
+    source?: AttendanceSource;
   },
   currentLogs: AttendanceRecord[],
   mode: DataSourceMode,
@@ -893,4 +904,168 @@ export async function syncDecemberRosterToD1AndLocal(
     ledger: bundle.ledger,
   };
 }
+
+export async function fetchClientAttendanceLogs(
+  rawDni: string,
+  mode: DataSourceMode,
+): Promise<AttendanceRecord[] | null> {
+  const dni = cleanDni(rawDni);
+  if (!dni) return null;
+  if (mode !== 'cloud') {
+    return loadLocalAttendance(dni);
+  }
+  try {
+    const res = await fetch(`/api/clients/${encodeURIComponent(dni)}/attendance`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    });
+    if (!res.ok || !isJsonResponse(res)) return null;
+    const data = (await res.json()) as { attendanceLogs?: AttendanceRecord[] };
+    return Array.isArray(data.attendanceLogs) ? data.attendanceLogs : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTodayCheckIns(dateIso: string): Promise<CheckInFeedItem[]> {
+  try {
+    const res = await fetch(`/api/checkin?date=${encodeURIComponent(dateIso)}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+    });
+    if (res.ok && isJsonResponse(res)) {
+      const data = (await res.json()) as { checkIns?: CheckInFeedItem[] };
+      if (Array.isArray(data.checkIns)) return data.checkIns;
+    }
+  } catch {
+    // Fallback to localStorage check-ins below when API is unavailable
+  }
+
+  // Demo / offline fallback from local storage
+  const localClients = loadLocalClients();
+  const pool = localClients.length > 0 ? localClients : SEED_CLIENTS;
+  const items: CheckInFeedItem[] = [];
+  for (const c of pool) {
+    const logs = loadLocalAttendance(c.dni) ?? [];
+    const hit = logs.find((l) => l.date === dateIso);
+    if (!hit) continue;
+    items.push({
+      id: hit.id,
+      fullName: c.fullName,
+      avatarUrl: c.avatarUrl || null,
+      time: hit.note && /^\d{2}:\d{2}$/.test(hit.note) ? hit.note : formatLocalTimeHHMM(new Date(hit.createdAt)),
+      source: hit.source === 'dni' ? 'dni' : 'qr',
+      paymentStatus: c.paymentStatus,
+    });
+  }
+  return items.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 50);
+}
+
+export async function performMemberCheckIn(
+  rawValue: string,
+  method: 'qr' | 'dni',
+): Promise<CheckInResult> {
+  const parsedDni = parseMemberQrPayload(rawValue);
+  if (!parsedDni) {
+    throw new Error('Código QR o DNI inválido. Verificá los dígitos e intentá de nuevo.');
+  }
+
+  const now = new Date();
+  const dateIso = toLocalIsoDate(now);
+  const timeHHMM = formatLocalTimeHHMM(now);
+
+  let serverResponded = false;
+  try {
+    const res = await fetch('/api/checkin', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
+      body: JSON.stringify({
+        ...(method === 'qr' ? { qrCode: rawValue } : { dni: parsedDni }),
+        source: method,
+        date: dateIso,
+        time: timeHHMM,
+      }),
+    });
+
+    if (isJsonResponse(res)) {
+      serverResponded = true;
+      const body = (await res.json()) as Partial<CheckInResult> & { error?: string };
+      if (!res.ok) {
+        throw new Error(body.error || 'No se pudo registrar el check-in.');
+      }
+      if (body.ok && body.member && body.checkIn && body.stats) {
+        return body as CheckInResult;
+      }
+    }
+  } catch (err) {
+    if (serverResponded) {
+      throw err;
+    }
+    // Otherwise fall through to local demo storage
+  }
+
+  const localPool = loadLocalClients();
+  const pool = localPool.length > 0 ? localPool : [...SEED_CLIENTS, ...LEGACY_DEMO_CLIENTS];
+  const matched = pool.find((c) => cleanDni(c.dni) === parsedDni);
+  if (!matched) {
+    throw new Error('No encontramos un socio activo con ese QR o DNI.');
+  }
+
+  const existingLogs = loadLocalAttendance(matched.dni) ?? [];
+  const already = existingLogs.find((l) => l.date === dateIso);
+  let updatedLogs: AttendanceRecord[] = existingLogs;
+
+  if (!already) {
+    const newRecord: AttendanceRecord = {
+      id: `${matched.dni}_${dateIso}`,
+      dni: matched.dni,
+      date: dateIso,
+      dayTitle: method === 'qr' ? 'Check-in QR' : 'Check-in DNI',
+      note: timeHHMM,
+      source: method,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    updatedLogs = [newRecord, ...existingLogs].sort((a, b) => b.date.localeCompare(a.date));
+    saveLocalAttendance(matched.dni, updatedLogs);
+  }
+
+  const refDate = parseLocalDate(dateIso);
+  return {
+    ok: true,
+    alreadyCheckedIn: Boolean(already),
+    member: {
+      fullName: matched.fullName,
+      avatarUrl: matched.avatarUrl || null,
+      paymentStatus: matched.paymentStatus,
+      nextDueDate: matched.nextDueDate,
+      active: matched.active,
+    },
+    checkIn: {
+      date: dateIso,
+      time:
+        already?.note && /^\d{2}:\d{2}$/.test(already.note) ? already.note : timeHHMM,
+      source: already ? (already.source === 'dni' ? 'dni' : 'qr') : method,
+    },
+    stats: {
+      weeklyStreak: calculateWeeklyStreak(updatedLogs, refDate),
+      routinesThisYear: countRoutinesInYear(updatedLogs, refDate.getFullYear()),
+      totalRoutines: updatedLogs.length,
+    },
+  };
+}
+
 

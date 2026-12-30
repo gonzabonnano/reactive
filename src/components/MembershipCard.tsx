@@ -232,8 +232,8 @@ export const MembershipCard: React.FC<MembershipCardProps> = ({
                 </div>
               </div>
 
-              <p className="text-[11px] text-neutral-500 leading-relaxed max-w-xs">
-                Mostrá este código en recepción o en el lector de coaches para validar tu ingreso.
+              <p className="text-[11px] text-neutral-400 leading-relaxed max-w-xs">
+                Mostrá este QR único en la cámara de Check-in al llegar al club para marcar tu asistencia y tu rutina del día.
               </p>
 
               <button

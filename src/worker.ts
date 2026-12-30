@@ -7,6 +7,10 @@ import {
   onRequestPut as avatarPut,
 } from '../functions/api/avatars/[dni]';
 import {
+  onRequestGet as checkinGet,
+  onRequestPost as checkinPost,
+} from '../functions/api/checkin';
+import {
   onRequestDelete as clientDelete,
   onRequestGet as clientGet,
   onRequestPut as clientPut,
@@ -127,6 +131,10 @@ async function handleApiRequest(
 
   if (path === '/api/seed') {
     return dispatchMethod(request, env, ctx, {}, { POST: seedPost });
+  }
+
+  if (path === '/api/checkin') {
+    return dispatchMethod(request, env, ctx, {}, { GET: checkinGet, POST: checkinPost });
   }
 
   if (path === '/api/pagos') {

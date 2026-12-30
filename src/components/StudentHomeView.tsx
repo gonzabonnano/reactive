@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarDays, Check, ChevronRight, Flame } from 'lucide-react';
-import { AttendanceRecord } from '../types';
+import { AttendanceRecord, AttendanceSource } from '../types';
 import {
   buildCurrentWeekStrip,
   calculateWeeklyStreak,
@@ -14,7 +14,7 @@ interface StudentHomeViewProps {
   savingDate: string | null;
   onMarkDate: (
     date: string,
-    options?: { dayCode?: string; dayTitle?: string; source?: 'manual' | 'routine' },
+    options?: { dayCode?: string; dayTitle?: string; source?: AttendanceSource },
   ) => Promise<void>;
   onUnmarkDate: (date: string) => Promise<void>;
 }

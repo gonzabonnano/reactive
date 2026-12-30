@@ -129,6 +129,8 @@ export interface ExerciseHistoryPoint {
   sourceLabel: string;
 }
 
+export type AttendanceSource = 'manual' | 'routine' | 'qr' | 'dni';
+
 export interface AttendanceRecord {
   id: string;
   dni: string;
@@ -136,9 +138,40 @@ export interface AttendanceRecord {
   dayCode?: string;
   dayTitle?: string;
   note?: string;
-  source?: 'manual' | 'routine';
+  source?: AttendanceSource;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface CheckInFeedItem {
+  id: string;
+  fullName: string;
+  avatarUrl?: string | null;
+  time: string; // HH:MM
+  source: 'qr' | 'dni';
+  paymentStatus: PaymentStatus;
+}
+
+export interface CheckInResult {
+  ok: true;
+  alreadyCheckedIn: boolean;
+  member: {
+    fullName: string;
+    avatarUrl?: string | null;
+    paymentStatus: PaymentStatus;
+    nextDueDate: string;
+    active: boolean;
+  };
+  checkIn: {
+    date: string;
+    time: string;
+    source: 'qr' | 'dni';
+  };
+  stats: {
+    weeklyStreak: number;
+    routinesThisYear: number;
+    totalRoutines: number;
+  };
 }
 
 export type AppTab = 'inicio' | 'rutina' | 'pagos' | 'progreso' | 'composicion' | 'coach';

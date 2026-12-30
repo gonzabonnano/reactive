@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AttendanceRecord } from '../types';
+import { AttendanceRecord, AttendanceSource } from '../types';
 import {
   buildMonthCalendarGrid,
   calculateWeeklyStreak,
@@ -27,7 +27,7 @@ interface StreakCalendarModalProps {
   savingDate: string | null;
   onMarkDate: (
     date: string,
-    options?: { dayCode?: string; dayTitle?: string; source?: 'manual' | 'routine' },
+    options?: { dayCode?: string; dayTitle?: string; source?: AttendanceSource },
   ) => Promise<void>;
   onUnmarkDate: (date: string) => Promise<void>;
   onClose: () => void;
@@ -308,7 +308,11 @@ export const StreakCalendarModal: React.FC<StreakCalendarModalProps> = ({
               </p>
               <p className="text-xs text-neutral-400 mt-0.5">
                 {selectedRecord
-                  ? 'Rutina completada en esta fecha'
+                  ? selectedRecord.source === 'qr'
+                    ? `Check-in con QR${selectedRecord.note && /^\d{2}:\d{2}$/.test(selectedRecord.note) ? ` (${selectedRecord.note} hs)` : ''} · Cuenta como rutina`
+                    : selectedRecord.source === 'dni'
+                    ? `Check-in con DNI${selectedRecord.note && /^\d{2}:\d{2}$/.test(selectedRecord.note) ? ` (${selectedRecord.note} hs)` : ''} · Cuenta como rutina`
+                    : 'Rutina completada en esta fecha'
                   : 'Ningún entrenamiento registrado en esta fecha'}
               </p>
             </div>

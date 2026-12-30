@@ -34,6 +34,23 @@ export function toLocalIsoDate(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function formatLocalTimeHHMM(date: Date = new Date()): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export function parseMemberQrPayload(raw: string): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 120) return null;
+  const qrMatch = trimmed.match(/^REACTIVE:([0-9.\s-]+)$/i);
+  if (qrMatch) {
+    const digits = qrMatch[1].replace(/\D/g, '').slice(0, 12);
+    return digits.length >= 6 ? digits : null;
+  }
+  if (!/^[0-9.\s-]+$/.test(trimmed)) return null;
+  const digits = trimmed.replace(/\D/g, '').slice(0, 12);
+  return digits.length >= 6 ? digits : null;
+}
+
 export function parseLocalDate(isoDate: string): Date {
   const [y, m, d] = isoDate.split('-').map((n) => Number(n));
   if (!y || !m || !d) return new Date();
